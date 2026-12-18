@@ -1,0 +1,39 @@
+{
+  "name": "dsh-session-report",
+  "version": "0.1.1",
+  "description": "Explore one DSH session's timeline, evidence and independent model retrospectives.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/masszhou/dsh-session-report.git"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session report",
+    "description": "Open SessionReport beside Statistics for a turn timeline, usage, outputs, failures and network evidence. Preview selected excerpts before sending them to a model for a private, locally saved retrospective. Tool logs are not a network monitor."
+  }
+}

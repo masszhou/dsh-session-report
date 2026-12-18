@@ -1,0 +1,786 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-session-report',
+  factory(require) {
+    const React = require('react')
+    const { createElement: h, useState, useEffect, useRef } = React
+    const ns = 'dsh-session-report'
+    const labels = {
+      stored: ['Retrospective saved locally.', '回顾已保存在本机。'],
+      language: ['Review language', '回顾语言'],
+      title: ['SessionReport', 'SessionReport'],
+      switchUI: ['Switch report UI to Chinese', '将报告界面切换为英文'],
+      overview: ['Overview', '概览'],
+      failures: ['Failure events', '失败事件'],
+      web: ['Network & memory', '联网与记忆'],
+      agents: ['Subagents', '子 Agent'],
+      reviews: ['Retrospectives', '历次回顾'],
+      update: ['Refresh', '刷新'],
+      loading: ['Reading session…', '正在读取会话…'],
+      fresh: ['Snapshot', '快照'],
+      newReview: ['New retrospective', '新建回顾'],
+      preview: ['Preview message', '预览发送内容'],
+      cancel: ['Cancel', '取消'],
+      model: ['Select a model', '选择模型'],
+      send: ['Confirm & send', '确认发送'],
+      sending: ['Generating…', '正在生成…'],
+      noModel: ['No models available. Check model settings.', '没有可用模型，请检查模型设置。'],
+      noReviews: [
+        'No retrospectives yet. Each one uses its own snapshot, not previous conclusions.',
+        '暂无回顾。每次使用独立快照，不引用上次结论。',
+      ],
+      privacy: [
+        'Only the preview below goes to the selected model. Check for sensitive data. Provider charges may apply. Results stay in this profile.',
+        '仅将以下预览发给所选模型。请检查敏感内容，供应商可能收费。结果保存在当前配置中。',
+      ],
+      summary: [
+        'Review the goals, recent progress, mistakes and what the next session should know. No call is made until you confirm.',
+        '回顾目标、近期进展、误判和交接要点。确认前不会调用模型。',
+      ],
+      PREVIEW_EXPIRED: ['Preview expired or already used. Preview again.', '预览过期或已使用，请重新预览。'],
+      MODEL_UNAVAILABLE: ['Model unavailable. Choose another model.', '模型不可用，请重新选择。'],
+      REVIEW_FAILED: [
+        'Generation failed or timed out. Check the provider and retry.',
+        '生成失败或超时，请检查供应商后重试。',
+      ],
+      INVALID_REVIEW: [
+        'The reply did not match the review format. Nothing was saved.',
+        '回复格式不符，未保存本次回顾。',
+      ],
+      STORAGE_FAILED: [
+        'Could not read or save local reviews. Check storage permissions.',
+        '无法读写本地回顾，请检查存储权限。',
+      ],
+      UNAVAILABLE: ['Could not load data. Refresh to retry.', '无法读取数据，请刷新重试。'],
+      goals: ['Goals identified', '识别的目标'],
+      context: ['Context utility', '上下文效用'],
+      progress: ['Recent progress', '近期进展'],
+      alignment: ['Goal alignment', '目标一致性'],
+      redundancy: ['Redundancy', '重复探索'],
+      interference: ['Context interference', '上下文干扰'],
+      transfer: ['Handoff', '交接难度'],
+      knowledge: ['Knowledge gained', '知识增量'],
+      mistakes: ['Possible misjudgments', '可能的误判'],
+      step: ['Step', '步骤'],
+      turn: ['Turn', '轮次'],
+      turns: ['Turns', '轮数'],
+      steps: ['Replies with or without tools', '模型消息'],
+      start: ['Start', '开始'],
+      span: ['Elapsed span', '会话跨度'],
+      active: ['Time in turns', '轮内耗时'],
+      tools: ['Tool calls', '工具调用'],
+      tokens: ['Total tokens', '总 Token'],
+      input: ['Input', '输入'],
+      output: ['Output', '输出'],
+      cache: ['Cache read', '缓存读取'],
+      system: ['System prompt · latest input', '系统提示词 · 最近输入'],
+      mixed: ['Generated tokens · estimated', '生成构成 · 估算'],
+      answer: ['Visible text', '可见回答'],
+      args: ['Tool arguments', '工具参数'],
+      reasoning: ['Reasoning', '推理'],
+      productive: ['Text + arguments', '回答 + 参数'],
+      compactions: ['Compactions', '压缩次数'],
+      delivered: ['Outputs', '产出记录'],
+      commits: ['Commit receipts', '提交回执'],
+      artifacts: ['Presented files', '交付文件'],
+      replies: ['Standalone replies', '独立回复'],
+      completed: ['Goals marked complete', '标记完成的目标'],
+      trend: ['Across turns', '各轮变化'],
+      total: ['Usage', '用量'],
+      generator: ['Generation', '生成构成'],
+      noTurn: ['No turns recorded yet.', '尚无轮次记录。'],
+      blurb: [
+        'Elapsed span includes gaps. Time in turns includes waiting, not idle gaps between turns. Token totals include reported cache and compaction usage.',
+        '跨度含轮间间隔。轮内耗时包含等待，不含轮间空闲。总量含已上报的缓存及压缩用量。',
+      ],
+      inherited: [
+        'Inherited work excluded. Earlier prompts can still affect context.',
+        '不计继承的工作量，旧提示词仍可能影响上下文。',
+      ],
+      coverage: ['Messages with usage', '有用量记录的模型消息'],
+      compactionCost: ['Compaction tokens', '压缩 Token'],
+      limits: [
+        'Shares are based on observed generation, not task success. Missing reasoning may be unreported. System share is estimated, not cumulative.',
+        '占比基于可观测的生成内容，不代表任务达成率。模型可能未报告推理。系统占比是单次输入估算，不是累计消耗。',
+      ],
+      deliveryNote: [
+        'Only recorded evidence counts. File paths are deduplicated. Goal status is not user acceptance.',
+        '只计日志中的证据。交付文件按路径去重。目标状态不等于用户验收。',
+      ],
+      networkNote: [
+        'Tool evidence, not packet capture. Mentions and shell requests do not prove access. Credentials, queries and fragments are omitted; paths may still contain sensitive data.',
+        '来自工具记录，不是抓包。提及和命令请求不证明访问成功。已去掉凭据、查询和片段，路径仍可能含敏感信息。',
+      ],
+      repeatNote: [
+        'Repeated exploratory calls with matching parameters. A repeat may be necessary. Model errors and turn failures can overlap.',
+        '相同参数的重复探索不一定多余。模型错误和轮次失败可能来自同一事件。',
+      ],
+      failureNote: [
+        'Only recorded failures are counted. Use a retrospective to examine possible errors of judgment.',
+        '只统计有记录的失败。可用模型回顾分析可能的误判。',
+      ],
+      searches: ['Search calls', '搜索调用'],
+      memory: ['Memory lookups', '记忆检索'],
+      sites: ['Domains requested', '请求域名'],
+      network: ['Network evidence', '联网证据'],
+      requested: ['Requested', '请求'],
+      succeeded: ['Success', '成功'],
+      failed: ['Failed', '失败'],
+      mentioned: ['Mention only', '仅提及'],
+      repeats: ['Repeated explorations', '重复探索组'],
+      tool: ['Tool errors', '工具错误'],
+      shell: ['Command exits', '命令异常退出'],
+      modelError: ['Model errors', '模型错误'],
+      turnError: ['Failed turns', '轮次失败'],
+      none: ['No matching records.', '没有匹配的记录。'],
+      childNote: [
+        'Delegated sessions only, shown separately. Select a row to inspect evidence. Ordinary forks are excluded.',
+        '只列委派的子会话，不计入主会话。展开可看证据。排除普通分支。',
+      ],
+      more: ['Show more', '显示更多'],
+      depth: ['Depth', '层级'],
+      events: ['Events', '事件'],
+      method: ['How to read these numbers', '统计口径'],
+      filter: ['Filter by domain or path', '按域名或路径筛选'],
+      snapshots: ['Saved locally · newest first', '本机保存 · 最新在前'],
+      live: ['Running', '运行中'],
+      byTurn: ['Select a bar for details', '选择柱形查看明细'],
+    }
+    const dicts = Object.fromEntries(
+      ['en', 'zh'].map((lang, i) => [lang, Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, v[i]]))]),
+    )
+    const css = `
+    .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-brand-primary);--green:var(--dsw-alias-state-success-primary);--amber:var(--dsw-alias-state-warn-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
+    .slc *{box-sizing:border-box;min-width:0}.slc main{max-width:1120px;margin:auto;padding:20px 24px calc(var(--dsh-composer-height,152px) + 32px)}
+    .slc h2,.slc h3,.slc p{margin:0}.slc h2{font-size:19px;letter-spacing:-.03em}.slc h3{font-size:14px;font-weight:600}.slc small,.slc p{font-size:12px;color:var(--muted)}
+    .slc .flex,.slc .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.slc .row{justify-content:space-between}.slc .stack{display:grid;gap:14px}.slc .space{margin-top:14px}
+    .slc button,.slc select,.slc input{font:inherit;line-height:1.4;border-radius:8px;background:var(--paper);color:inherit;cursor:pointer;border:1px solid var(--line);padding:6px 11px;max-width:100%}.slc input{cursor:text}.slc select{max-width:100%}
+    .slc button:hover,.slc summary:hover{color:var(--blue)}.slc button:disabled{opacity:.55;cursor:default}.slc :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+    .slc .cta,.slc button[aria-pressed=true]:not(.bar){background:color-mix(in srgb,var(--blue) 10%,var(--paper));border-color:color-mix(in srgb,var(--blue) 25%,var(--line));color:var(--blue);font-weight:600}
+    .slc nav{display:flex;flex-wrap:wrap;gap:4px;padding-block:16px}.slc nav button,.slc .switch button{border-color:transparent;background:transparent;padding:5px 9px}.slc .switch{gap:2px;font-size:12px}
+    .slc .box{border:1px solid var(--line);border-radius:13px;padding:16px;background:var(--paper)}.slc .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+    .slc .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:12px}.slc .metrics b{display:block;font-size:19px;line-height:1.45;letter-spacing:-.025em;font-weight:550}
+    .slc .headline{padding:16px;border-block:1px solid var(--line);background:linear-gradient(100deg,color-mix(in srgb,var(--blue) 5%,transparent),transparent)}.slc .headline b{font-size:22px}
+    .slc .chart{display:flex;align-items:stretch;gap:4px;height:148px;overflow-x:auto;padding:8px 4px 4px;background:repeating-linear-gradient(0deg,var(--line) 0 1px,transparent 1px 25%);border-bottom:1px solid var(--line)}
+    .slc .bar{flex:1 0 32px;max-width:88px;white-space:nowrap;padding:0 2px;display:flex;justify-content:end;align-items:center;flex-direction:column;border:none;background:transparent;border-radius:4px;position:relative}
+    .slc .bar:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--blue) 10%,transparent);outline:1px solid var(--blue)}.slc .bar i{width:85%;display:block;flex-shrink:0}.slc .bar em{position:absolute;top:-3px;right:0;font:inherit;font-weight:700;color:var(--red);background:var(--paper);border-radius:4px}
+    .slc .mix{height:10px;border-radius:4px;overflow:hidden;display:flex;background:var(--soft)}.slc .dot{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:3px}.slc .line{border-top:1px solid var(--line);padding:9px 0}.slc .bad{color:var(--red)}.slc .ok{color:var(--green)}
+    .slc details>summary{cursor:pointer;font-weight:550}.slc .log{display:grid;grid-template-columns:155px 110px 1fr;gap:6px;align-items:baseline}.slc code,.slc pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:inherit}.slc pre{max-height:38vh;overflow:auto;background:var(--soft);border-radius:8px;padding:12px;margin:0}
+    .slc .history{border-left:2px solid var(--line);padding-left:16px;margin-left:5px}.slc .history summary{position:relative}.slc .history summary:before{content:'';position:absolute;left:-22px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--blue)}.slc .reviewrow{display:grid;grid-template-columns:155px 1fr;gap:6px}
+    @container(max-width:680px){.slc main{padding:12px 12px calc(var(--dsh-composer-height,152px) + 24px)}.slc .duo{grid-template-columns:1fr}.slc .box,.slc .headline{padding:12px}.slc .log{grid-template-columns:1fr 1fr}.slc .log>*:last-child{grid-column:1/-1}.slc .reviewrow{grid-template-columns:1fr}.slc .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.slc .headline b{font-size:18px}}
+    `
+    const fmt = (n) => (n == null ? '—' : n.toLocaleString())
+    const pct = (n, d) => (n == null || !d ? '—' : `${+((100 * n) / d).toFixed(1)}%`)
+    const duration = (ms) => {
+      const s = Math.floor(ms / 1000)
+      return ms == null
+        ? '—'
+        : s >= 3600
+          ? `${Math.floor(s / 3600)}h ${Math.floor(s / 60) % 60}m`
+          : s >= 60
+            ? `${Math.floor(s / 60)}m ${s % 60}s`
+            : `${+(ms / 1000).toFixed(1)}s`
+    }
+    const date = (ms) => (ms ? new Date(ms).toLocaleString() : '—')
+    const sum = (f) => (f.input == null || f.output == null ? null : f.input + f.output)
+    const color = (key) => `var(--${key})`
+    const div = (className, ...children) => h('div', { className }, ...children)
+    const note = (text) => h('p', null, text)
+    const button = (text, onClick, attrs = {}) => h('button', { type: 'button', onClick, ...attrs }, text)
+    const heading = (text) => h('h3', null, text)
+    const metric = (title, value) => div('', h('small', null, title), h('b', null, fmt(value)))
+    const row = (title, value) => div('row', title, h('strong', null, fmt(value)))
+    async function request(sessionId, action, fields = {}, signal) {
+      const res = await fetch('/api/dsh-session-report', {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal,
+        headers: { 'content-type': 'application/json', 'x-session-report': '1' },
+        body: JSON.stringify({ sessionId, action, ...fields }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error)
+      return data
+    }
+    function apply(ctx) {
+      ctx.effect(() => ctx.locale.register(ns, dicts))
+      const translate = ctx.locale.bind(ns)
+      const preference = `${ns}:ui-language`
+      const listeners = new Set()
+      let override
+      try {
+        const saved = window.localStorage.getItem(preference)
+        if (saved === 'en' || saved === 'zh') override = saved
+      } catch {
+        /* Storage may be disabled in private windows. */
+      }
+      const language = () => override ?? (ctx.locale.getLocale().active.startsWith('zh') ? 'zh' : 'en')
+      const subscribe = (notify) => {
+        listeners.add(notify)
+        const dispose = ctx.locale.subscribe(notify)
+        return () => {
+          listeners.delete(notify)
+          dispose()
+        }
+      }
+      const switchLanguage = () => {
+        override = language() === 'zh' ? 'en' : 'zh'
+        try {
+          window.localStorage.setItem(preference, override)
+        } catch {
+          /* Keep the in-memory choice. */
+        }
+        for (const notify of listeners) notify()
+      }
+      const t = (key) => dicts[override]?.[key] ?? translate(key)
+      const warn = (msg) =>
+        h('p', { className: 'bad', role: 'alert' }, t(Object.hasOwn(labels, msg) ? msg : 'UNAVAILABLE'))
+      const dot = (key, tint) =>
+        h('span', { key }, h('i', { className: 'dot', style: { background: color(tint) } }), t(key))
+      const mix = [
+        ['answer', 'blue'],
+        ['args', 'green'],
+        ['reasoning', 'amber'],
+      ]
+      const section = (key, ...content) => div('box stack', heading(t(key)), ...content)
+      const stats = (f, keys) => div('metrics', ...keys.map((k) => metric(t(k), f[k])))
+      const turnLabel = (n) => `${t('turn')} ${n}`
+      function Timeline({ f, a }) {
+        const [mode, change] = useState('generator')
+        const [selected, select] = useState(null)
+        const scroller = useRef(null)
+        const [granularity, choose] = useState(null)
+        const stepView =
+          f.timeline.length > 0 && (granularity === 'step' || (granularity === null && f.turns.length <= 3))
+        const turns = stepView ? f.timeline : f.turns
+        const focus = turns.find((x) => x.n === selected) ?? turns.at(-1)
+        useEffect(() => {
+          if (selected == null && scroller.current) scroller.current.scrollLeft = scroller.current.scrollWidth
+        }, [turns.length, selected, stepView])
+        if (!focus) return note(t('noTurn'))
+        const groups =
+          mode === 'generator'
+            ? mix
+            : mode === 'total'
+              ? [
+                  ['input', 'blue'],
+                  ['output', 'green'],
+                ]
+              : [['tools', 'green']]
+        function navigate(event, index) {
+          const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: turns.length - 1 }[event.key]
+          if (to == null) return
+          event.preventDefault()
+          if (!turns[to]) return
+          select(turns[to].n)
+          scroller.current.children[to].focus()
+        }
+        const counts = new Map()
+        let i = 0
+        for (const x of a.failures) {
+          while (stepView && i + 1 < turns.length && turns[i + 1].start <= x.time) i++
+          if (stepView && (turns[i].turn !== x.turn || x.time < turns[i].start || x.time > turns[i].end)) continue
+          const key = stepView ? turns[i].n : x.turn
+          counts.set(key, (counts.get(key) ?? 0) + 1)
+        }
+        const peak = turns.reduce(
+          (max, x) =>
+            Math.max(
+              max,
+              groups.reduce((s, [k]) => s + (x[k] ?? 0), 0),
+            ),
+          1,
+        )
+        const caption = (x) =>
+          [
+            stepView ? `${turnLabel(x.turn)} · ${t('step')} ${x.step}` : turnLabel(x.n),
+            ...groups.map(([k]) => `${t(k)} ${fmt(x[k])}`),
+            `${t('failures')} ${counts.get(x.n) ?? 0}`,
+            duration(x.activeMs),
+          ].join(' · ')
+        return div(
+          'box stack',
+          div(
+            'row',
+            f.timeline.length
+              ? div(
+                  'flex switch',
+                  ...['turn', 'step'].map((k) =>
+                    button(
+                      t(k),
+                      () => {
+                        choose(k)
+                        select(null)
+                      },
+                      { key: k, 'aria-pressed': k === (stepView ? 'step' : 'turn') },
+                    ),
+                  ),
+                )
+              : heading(t('trend')),
+            div(
+              'flex switch',
+              ...['generator', 'total', 'tools'].map((k) =>
+                button(t(k), () => change(k), { key: k, 'aria-pressed': k === mode }),
+              ),
+            ),
+          ),
+          div('row', div('flex', ...groups.map(([k, c]) => dot(k, c)), dot('failures', 'red')), note(t('byTurn'))),
+          h(
+            'div',
+            { className: 'chart', ref: scroller },
+            turns.map((x, index) =>
+              button(
+                [
+                  counts.has(x.n) && h('em', { key: 'error' }, counts.get(x.n)),
+                  ...groups.map(([k, c]) =>
+                    h('i', { key: k, style: { height: `${((x[k] ?? 0) / peak) * 77}%`, background: color(c) } }),
+                  ),
+                  h('small', { key: 'n' }, x.n),
+                ],
+                () => select(x.n),
+                {
+                  key: x.n,
+                  className: 'bar',
+                  tabIndex: focus.n === x.n ? 0 : -1,
+                  onKeyDown: (event) => navigate(event, index),
+                  title: caption(x),
+                  'aria-label': caption(x),
+                  'aria-pressed': focus.n === x.n,
+                },
+              ),
+            ),
+          ),
+          div(
+            'row',
+            h('strong', null, caption(focus)),
+            note(`${date(focus.start)} · ${t('compactions')} ${focus.compactions}`),
+          ),
+        )
+      }
+      function Overview({ data }) {
+        const { facts: f, evidence: a } = data
+        const total = mix.reduce((s, [k]) => s + (f[k] ?? 0), 0)
+        const span = f.start ? duration(f.end - f.start) : '—'
+        return div(
+          'stack',
+          div(
+            'headline metrics',
+            metric(t('tokens'), sum(f)),
+            metric(t('turns'), f.turns.length),
+            metric(t('active'), duration(f.activeMs)),
+            metric(t('span'), span),
+            metric(t('tools'), f.tools),
+            metric(t('compactions'), f.compactions),
+          ),
+          h(Timeline, { f, a }),
+          div(
+            'duo',
+            section(
+              'mixed',
+              div(
+                'mix',
+                ...mix.map(([k, c]) =>
+                  h('i', { key: k, style: { background: color(c), width: total ? pct(f[k] ?? 0, total) : '0%' } }),
+                ),
+              ),
+              ...mix.map(([k, c]) => row(dot(k, c), `${fmt(f[k])} · ${pct(f[k], total)}`)),
+              row(t('productive'), f.reasoning == null ? '—' : pct((f.answer ?? 0) + (f.args ?? 0), total)),
+            ),
+            section(
+              'total',
+              row(t('input'), f.input),
+              row(t('output'), f.output),
+              row(t('cache'), `${fmt(f.cacheRead)} · ${pct(f.cacheRead, f.input)}`),
+              row(t('system'), `${fmt(f.system)} / ${fmt(f.context)} · ${pct(f.system, f.context)}`),
+              row(t('coverage'), `${f.usageSamples} / ${f.steps}`),
+            ),
+          ),
+          section(
+            'delivered',
+            div(
+              'metrics',
+              metric(t('replies'), f.replies),
+              metric(t('commits'), f.commits),
+              metric(t('artifacts'), f.artifacts),
+              metric(t('completed'), f.goals ? `${f.completed} / ${f.goals}` : '—'),
+            ),
+            note(t('deliveryNote')),
+          ),
+          h(
+            'details',
+            { className: 'box' },
+            h('summary', null, t('method')),
+            div(
+              'space stack',
+              row(t('start'), date(f.start)),
+              row(t('compactionCost'), f.compactionTokens),
+              note(t('blurb')),
+              note(t('limits')),
+              data.inherited && note(t('inherited')),
+            ),
+          ),
+        )
+      }
+      function Records({ rows, render }) {
+        const [n, set] = useState(30)
+        return rows.length
+          ? div(
+              '',
+              ...rows
+                .slice(0, n)
+                .map((x, i) =>
+                  h(
+                    'div',
+                    { className: 'line log', key: i },
+                    h('small', null, date(x.time), h('br'), turnLabel(x.turn)),
+                    h('code', null, x.tool),
+                    render(x),
+                  ),
+                ),
+              n < rows.length && button(`${t('more')} · ${rows.length - n}`, () => set(n + 50)),
+            )
+          : note(t('none'))
+      }
+      function Failures({ a }) {
+        const names = { tool: 'tool', shell: 'shell', model: 'modelError', turn: 'turnError' }
+        return div(
+          'stack',
+          section(
+            'failures',
+            div(
+              'metrics',
+              ...Object.entries(names).map(([k, label]) =>
+                metric(t(label), a.failures.filter((x) => x.kind === k).length),
+              ),
+            ),
+            note(t('failureNote')),
+            h(Records, {
+              rows: a.failures,
+              render: (x) => div('', h('strong', { className: 'bad' }, t(names[x.kind])), ' · ', x.detail),
+            }),
+          ),
+          section(
+            'repeats',
+            note(t('repeatNote')),
+            h(Records, { rows: a.repeats, render: (x) => `${x.count} ×` }),
+          ),
+        )
+      }
+      function Network({ a }) {
+        const [filter, set] = useState('')
+        const actual = a.network.filter((r) => r.status !== 'mentioned')
+        const rows = a.network.filter((r) => (r.site + r.path).toLowerCase().includes(filter.trim().toLowerCase()))
+        return section(
+          'network',
+          div(
+            'metrics',
+            metric(t('searches'), a.searches),
+            metric(t('memory'), a.memory),
+            metric(t('sites'), new Set(actual.map((x) => x.site)).size),
+          ),
+          note(t('networkNote')),
+          div(
+            'row',
+            h('input', {
+              type: 'search',
+              placeholder: t('filter'),
+              'aria-label': t('filter'),
+              value: filter,
+              onChange: (e) => set(e.target.value),
+            }),
+            note(`${t('events')} ${rows.length}`),
+          ),
+          h(Records, {
+            rows,
+            render: (x) =>
+              div(
+                '',
+                h(
+                  'small',
+                  { className: x.status === 'failed' ? 'bad' : x.status === 'succeeded' ? 'ok' : '' },
+                  t(x.status),
+                ),
+                ' · ',
+                h('bdi', null, h('strong', null, x.site), x.path),
+              ),
+          }),
+        )
+      }
+      function Children({ list }) {
+        return div(
+          'stack',
+          note(t('childNote')),
+          !list.length && note(t('none')),
+          ...list.map(({ id, depth, facts: f, evidence: a, unavailable }) =>
+            h(
+              'details',
+              { key: id, className: 'box' },
+              h(
+                'summary',
+                null,
+                `${t('depth')} ${depth} · ${id}`,
+                !unavailable &&
+                  note(
+                    `${t('tokens')} ${fmt(sum(f))} · ${t('failures')} ${a.failures.length} · ${t('network')} ${a.network.length}`,
+                  ),
+              ),
+              unavailable
+                ? warn('UNAVAILABLE')
+                : div(
+                    'space stack',
+                    stats(f, ['input', 'output', 'tools', 'commits', 'artifacts']),
+                    h(Failures, { a }),
+                    h(Network, { a }),
+                  ),
+            ),
+          ),
+        )
+      }
+      function useData(sessionId, action, revision) {
+        const [state, set] = useState({})
+        useEffect(() => {
+          if (!action) return
+          const controller = new AbortController()
+          set((prev) => ({ value: prev.value, loading: true }))
+          request(sessionId, action, {}, controller.signal).then(
+            (value) => {
+              if (!controller.signal.aborted) set({ value })
+            },
+            (error) => {
+              if (!controller.signal.aborted) set({ error: error.message })
+            },
+          )
+          return () => controller.abort()
+        }, [sessionId, action, revision])
+        return state
+      }
+      function read(state, render) {
+        if (state.error) return warn(state.error)
+        if (state.value == null) return h('p', { role: 'status' }, t('loading'))
+        return render(state.value)
+      }
+      function History({ items }) {
+        return !items.length
+          ? note(t('noReviews'))
+          : div(
+              'stack',
+              note(t('snapshots')),
+              div(
+                'history stack',
+                ...items
+                  .slice()
+                  .reverse()
+                  .map((r, i) =>
+                    h(
+                      'details',
+                      { key: r.id, open: i === 0 },
+                      h('summary', null, date(r.at), ' · ', r.provider, ' / ', r.model),
+                      div(
+                        'space',
+                        note(
+                          `${t('turns')} ${fmt(r.facts.turns)} · ${t('tokens')} ${fmt(r.facts.tokens)} · ${t('goals')} ${fmt(r.goalCount)}`,
+                        ),
+                        ...[
+                          'context',
+                          'progress',
+                          'alignment',
+                          'redundancy',
+                          'interference',
+                          'transfer',
+                          'knowledge',
+                          'mistakes',
+                        ].map((k) =>
+                          div(
+                            'reviewrow line',
+                            h('strong', null, t(k)),
+                            k === 'mistakes' ? r.mistakes : r.sections[k],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ),
+            )
+      }
+      function Reviews({ sessionId, revision, locale }) {
+        const [saved, bump] = useState(0)
+        const [language, setLanguage] = useState(locale)
+        const [success, showSuccess] = useState(false)
+        const history = useData(sessionId, 'history', `${revision}:${saved}`)
+        const models = useData(sessionId, 'models', revision)
+        const [choice, choose] = useState('')
+        const [preview, setPreview] = useState(null)
+        const [busy, setBusy] = useState('')
+        const [error, setError] = useState(null)
+        const lock = useRef(false)
+        const selected = models.value?.find((m) => JSON.stringify([m.provider, m.model]) === choice)
+        async function act(action) {
+          if (lock.current || !selected) return
+          lock.current = true
+          showSuccess(false)
+          setBusy(action)
+          setError(null)
+          try {
+            if (action === 'preview') setPreview(await request(sessionId, 'preview', { locale: language }))
+            else {
+              await request(sessionId, 'run', {
+                id: preview.id,
+                provider: selected.provider,
+                model: selected.model,
+              })
+              bump((n) => n + 1)
+              showSuccess(true)
+            }
+          } catch (e) {
+            setError(e.message)
+          } finally {
+            if (action === 'run') setPreview(null)
+            lock.current = false
+            setBusy('')
+          }
+        }
+        return div(
+          'stack',
+          section(
+            'newReview',
+            note(t('summary')),
+            read(models, (list) =>
+              !list.length
+                ? note(t('noModel'))
+                : div(
+                    'flex',
+                    h(
+                      'select',
+                      {
+                        'aria-label': t('model'),
+                        value: selected ? choice : '',
+                        disabled: !!busy,
+                        onChange: (e) => {
+                          choose(e.target.value)
+                          setPreview(null)
+                          setError(null)
+                        },
+                      },
+                      h('option', { value: '' }, t('model')),
+                      ...list.map(({ provider, model }) => {
+                        const key = JSON.stringify([provider, model])
+                        return h('option', { key, value: key }, `${provider} / ${model}`)
+                      }),
+                    ),
+                    h(
+                      'select',
+                      {
+                        'aria-label': t('language'),
+                        value: language,
+                        disabled: !!busy,
+                        onChange: (e) => {
+                          setLanguage(e.target.value)
+                          setPreview(null)
+                        },
+                      },
+                      h('option', { value: 'zh' }, '简体中文'),
+                      h('option', { value: 'en' }, 'English'),
+                    ),
+                    !preview &&
+                      button(t('preview'), () => act('preview'), {
+                        className: 'cta',
+                        disabled: !selected || !!busy,
+                      }),
+                  ),
+            ),
+            preview &&
+              div(
+                'stack',
+                note(t('privacy')),
+                h('pre', { tabIndex: 0 }, preview.text),
+                div(
+                  'flex',
+                  button(t('send'), () => act('run'), { className: 'cta', disabled: !!busy || !selected }),
+                  button(t('cancel'), () => setPreview(null), { disabled: !!busy }),
+                ),
+              ),
+            success && h('p', { className: 'ok', role: 'status' }, t('stored')),
+            busy && h('p', { role: 'status' }, t(busy === 'run' ? 'sending' : 'loading')),
+            error && warn(error),
+          ),
+          read(history, (items) => h(History, { items })),
+        )
+      }
+      function Page({ sessionId, useSession }) {
+        const running = useSession((s) => s.running)
+        const [page, go] = useState('overview')
+        const [reviewOpened, setReviewOpened] = useState(false)
+        const [revision, refresh] = useState(0)
+        const main = useData(sessionId, 'overview', `${revision}:${running}`)
+        const agents = useData(sessionId, page === 'agents' ? 'children' : null, revision)
+        const scroll = useRef(null)
+        const locale = React.useSyncExternalStore(subscribe, language)
+        const select = (k) => {
+          if (k === 'reviews') setReviewOpened(true)
+          go(k)
+          if (scroll.current) scroll.current.scrollTop = 0
+        }
+        const count = main.value?.evidence.failures.length
+        return h(
+          'div',
+          { className: 'slc', ref: scroll, lang: locale },
+          h('style', null, css),
+          h(
+            'main',
+            null,
+            div(
+              'row',
+              div(
+                'flex',
+                h('h2', null, t('title')),
+                running && h('small', { className: 'ok' }, t('live')),
+                main.value && note(`${t('fresh')} · ${new Date(main.value.captured).toLocaleTimeString()}`),
+              ),
+              div(
+                'flex',
+                button(locale === 'zh' ? 'English' : '中文', switchLanguage, {
+                  title: t('switchUI'),
+                  lang: locale === 'zh' ? 'en' : 'zh',
+                }),
+                button(t('update'), () => refresh((x) => x + 1), { disabled: main.loading }),
+                page !== 'reviews' && button(t('newReview'), () => select('reviews'), { className: 'cta' }),
+              ),
+            ),
+            h(
+              'nav',
+              { 'aria-label': t('title') },
+              ...['overview', 'failures', 'web', 'agents', 'reviews'].map((k) =>
+                button(t(k) + (k === 'failures' && count ? ` · ${count}` : ''), () => select(k), {
+                  key: k,
+                  'aria-pressed': k === page,
+                }),
+              ),
+            ),
+            reviewOpened && h('div', { hidden: page !== 'reviews' }, h(Reviews, { sessionId, revision, locale })),
+            page === 'reviews'
+              ? null
+              : page === 'agents'
+                ? read(agents, (list) => h(Children, { list }))
+                : read(main, (data) => {
+                    if (page === 'overview') return h(Overview, { data })
+                    if (page === 'failures') return h(Failures, { a: data.evidence })
+                    return h(Network, { a: data.evidence })
+                  }),
+          ),
+        )
+      }
+      ctx.slots.inject('conversation.view', () =>
+        ctx.slots.register(
+          {
+            name: 'conversation.view',
+            id: 'session-report',
+            order: 50,
+            locale: ns,
+            label: () => t('title'),
+          },
+          (props) => h(Page, { ...props, key: props.sessionId }),
+        ),
+      )
+    }
+    return { inject: ['slots', 'locale'], apply }
+  },
+})

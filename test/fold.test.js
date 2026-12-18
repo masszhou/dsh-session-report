@@ -1,0 +1,256 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fold } from '../fold.js'
+
+function log() {
+  const events = []
+  function emit(type, time, data, surfaceOp) {
+    const seq = events.length
+    events.push({ type, time, data, seq, ...(surfaceOp && { surfaceOp }) })
+    return seq
+  }
+  function start(time, turn = 1) {
+    emit('turn/start', time, { turn })
+  }
+  function end(time, turn = 1, kind = 'completed') {
+    emit('turn/end', time, { turn, reason: { kind } })
+  }
+  function response(time, content, usage, extra) {
+    return emit(
+      'assistant/message',
+      time,
+      {
+        turn: 1,
+        step: 1,
+        message: { role: 'assistant', source: { kind: 'model' }, content },
+        stream: [],
+        usage,
+        ...extra,
+      },
+      'append',
+    )
+  }
+  return { events, emit, start, end, response }
+}
+const text = (text) => ({ type: 'text', text })
+const system = (body) => ({
+  turn: 1,
+  step: 1,
+  message: { role: 'system', source: { kind: 'system-prompt' }, content: [text(body)] },
+})
+const user = (body) => ({ role: 'user', source: { kind: 'user' }, content: [text(body)] })
+const replace = (startSeq, endSeq = startSeq) => ({ op: 'replace', startSeq, endSeq })
+const usage = {
+  inputTokens: 10,
+  cacheReadTokens: 70,
+  cacheWriteTokens: 20,
+  outputTokens: 15,
+  totalTokens: 115,
+  reasoningTokens: 4,
+}
+
+test('closed and open turns exclude idle time; provider accounting and estimates remain separate', () => {
+  const { events, emit, start, end, response } = log()
+  start(0)
+  emit('step/start', 1, { turn: 1, step: 1 })
+  emit('user/message', 2, user('Hi'), 'append')
+  const call = { type: 'tool-call', name: 'read', arguments: '{}', id: 'tc' }
+  response(50, [{ type: 'reasoning', text: 'thoughts' }, text('look'), call], usage)
+  emit('tool/call', 51, { turn: 1, step: 1, callId: 'tc', name: 'read', arguments: '{}' })
+  emit(
+    'tool/result',
+    95,
+    { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'tc', content: [text('contents')] } },
+    'append',
+  )
+  emit('step/end', 96, { turn: 1, step: 1 })
+  response(99, [text('done')], { inputTokens: 120, outputTokens: 6 }, { step: 2 })
+  end(100)
+  start(90000, 2)
+  response(90050, [text('partial')], undefined, { interrupted: true, turn: 2 })
+  const before = structuredClone(events)
+  const facts = fold(events, 90100)
+  assert.deepEqual(events, before)
+  assert.deepEqual(facts.turns, [
+    {
+      n: 1,
+      start: 0,
+      end: 100,
+      activeMs: 100,
+      input: 220,
+      output: 21,
+      tools: 1,
+      reasoning: 4,
+      answer: 10,
+      args: 6,
+      compactions: 0,
+    },
+    {
+      n: 2,
+      start: 90000,
+      end: 90100,
+      activeMs: 100,
+      input: null,
+      output: null,
+      tools: 0,
+      reasoning: null,
+      answer: 6,
+      args: 0,
+      compactions: 0,
+    },
+  ])
+  assert.deepEqual([facts.start, facts.end, facts.activeMs], [0, 90100, 200])
+  assert.deepEqual([facts.input, facts.output, facts.cacheRead], [220, 21, 70])
+  assert.deepEqual([facts.steps, facts.usageSamples, facts.tools, facts.replies], [3, 2, 1, 1])
+  assert.deepEqual([facts.reasoning, facts.answer, facts.args], [4, 16, 6])
+})
+
+test('absent samples are not zero, zero counters are measured and output bounds reasoning', () => {
+  const { events, start, response } = log()
+  const empty = fold(events, 90)
+  for (const key of [
+    'input',
+    'output',
+    'cacheRead',
+    'reasoning',
+    'answer',
+    'args',
+    'context',
+    'system',
+    'compactionTokens',
+  ]) {
+    assert.equal(empty[key], null)
+  }
+  start(10)
+  response(12, [{ type: 'reasoning', text: 'test' }])
+  assert.equal(fold(events, 20).reasoning, 5)
+  response(14, [text('OK')], { inputTokens: 0, outputTokens: 0, reasoningTokens: 4, cacheReadTokens: 0 })
+  const f = fold(events, 20)
+  assert.deepEqual([f.input, f.output, f.reasoning, f.cacheRead, f.replies], [0, 0, 5, 0, 1])
+})
+
+test('inherited prefixes supply input context only; restore boundaries keep older own turns', () => {
+  const { events, emit, start, end, response } = log()
+  start(1)
+  emit('system/message', 2, system('head'), 'append')
+  emit('user/message', 3, user('ask'), 'append')
+  response(10, [text('old')], usage)
+  end(11)
+  emit('session/end-seed', 11, { inherited: true })
+  start(12, 2)
+  emit('tool/call', 13, { callId: 'old', name: 'read', turn: 2, step: 1, arguments: '{}' })
+  emit('session/end-seed', 13, { inherited: true })
+  end(13, 2, 'forked')
+  start(300, 3)
+  response(305, [text('new')], usage, { turn: 3 })
+  end(310, 3)
+  const child = fold(events, 2000)
+  assert.deepEqual(
+    [child.input, child.tools, child.start, child.end, child.system, child.context],
+    [100, 0, 300, 310, 5, 23],
+  )
+  emit('session/end-seed', 1000, {})
+  start(1200, 4)
+  end(1300, 4, 'error')
+  const restored = fold(events, 2000)
+  assert.deepEqual(
+    restored.turns.map((t) => t.n),
+    [3, 4],
+  )
+  assert.equal(restored.activeMs, 110)
+})
+
+test('latest input honors non-monotone surface replacements and schemas, excluding latest output', () => {
+  const { events, emit, start, response } = log()
+  start(1)
+  const tools = [{ name: 'read', parameters: {}, description: 'Read text' }]
+  emit('request/header', 2, { header: { tools }, reason: 'initial' })
+  const head = emit('system/message', 3, system('obsolete'), 'append')
+  const first = emit('user/message', 4, user('old'), 'append')
+  const last = response(5, [text('very old')], usage)
+  emit('compaction/summary', 6, { compactionId: 'c', usage, shadowedSeqs: [first, last] })
+  emit('user/message', 7, user('new'), replace(first, last))
+  emit('system/message', 8, system('head'), replace(head))
+  response(10, [text('not part of latest input')], usage)
+  const f = fold(events, 10)
+  assert.equal(f.system, 5)
+  assert.equal(f.context, 5 + 9 + Math.ceil(JSON.stringify(tools).length / 4) + 4)
+  assert.deepEqual([f.steps, f.usageSamples, f.compactions, f.turns[0].compactions], [2, 2, 1, 1])
+  assert.deepEqual([f.input, f.output, f.compactionTokens, f.cacheRead, f.reasoning], [300, 45, 115, 210, 8])
+})
+
+test('manual summaries are not attributed to an adjacent turn; failed compactions and pruning are not summaries', () => {
+  const { events, emit, start, end } = log()
+  start(10)
+  end(20)
+  emit('compaction/prune', 25, { shadowedSeqs: [] })
+  emit('compaction/start', 30, { turn: null, compactionId: 'a' })
+  emit('compaction/end', 32, { turn: null, compactionId: 'a', error: 'failed' })
+  emit('compaction/start', 40, { turn: null, compactionId: 'b' })
+  emit('compaction/summary', 80, { usage, compactionId: 'b' })
+  emit('compaction/end', 85, { turn: null, compactionId: 'b' })
+  const f = fold(events, 100)
+  assert.deepEqual(
+    [f.compactions, f.input, f.output, f.turns[0].compactions, f.turns[0].input],
+    [1, 100, 15, 0, null],
+  )
+})
+
+test('count successful unique Git summaries and durable presented paths, not attempts or echoed arguments', () => {
+  const { events, start, emit } = log()
+  start(1)
+  function shell(callId, command, body, isError = false) {
+    emit('tool/call', 2, { name: 'bash', callId, arguments: JSON.stringify({ command }), turn: 1, step: 1 })
+    emit(
+      'tool/result',
+      3,
+      { turn: 1, step: 1, message: { role: 'tool', toolCallId: callId, isError, content: [text(body)] } },
+      'append',
+    )
+  }
+  shell('1', 'git add file && git commit -m ok', '[main (root-commit) a1b2c3d] First')
+  shell('2', 'git commit --amend', '[main a1b2c3d] First')
+  shell('3', 'git commit', '[main 1234567] Failed\n[exit code: 1]')
+  shell('4', 'git commit', '[main 9999999] Interrupted', true)
+  shell('5', 'echo git commit', '[main 1234567] Not a commit')
+  shell('6', 'git commit --dry-run', 'files staged')
+  const ptc = {
+    rootCallId: 'r',
+    parentCallId: 'r',
+    subCallId: 'r:ptc:1',
+    name: 'bash',
+    arguments: { command: 'git -C dir commit -m title' },
+  }
+  emit('tool/ptc-dispatch-start', 4, ptc)
+  emit('tool/ptc-dispatch', 5, { ...ptc, isError: false, content: [text('[detached HEAD 7654321] Title')] })
+  emit('tool/call', 6, { name: 'present', callId: 'p', arguments: '{"files":[{"path":"failed"}]}' })
+  emit('tool/result', 7, { message: { toolCallId: 'p', isError: true, content: [text('failed')] } }, 'append')
+  emit('deliverables/presented', 8, { turn: 1, callId: 'q', files: [{ path: '/a.txt' }, { path: '/b.txt' }] })
+  emit('deliverables/presented', 9, { turn: 1, callId: 's', files: [{ path: '/a.txt' }] })
+  const f = fold(events, 10)
+  assert.deepEqual([f.commits, f.artifacts, f.tools], [2, 2, 8])
+  assert.equal(JSON.stringify(f).includes('a.txt'), false)
+})
+
+test('step samples use distinct identities across turns and do not duplicate session usage', () => {
+  const { events, start, end, emit, response } = log()
+  start(1)
+  emit('step/start', 2, { turn: 1, step: 1 })
+  response(3, [text('ok')], usage)
+  emit('tool/call', 4, { turn: 1, step: 1, name: 'read' })
+  emit('step/end', 6, { turn: 1, step: 1 })
+  end(7)
+  start(30, 2)
+  emit('step/start', 32, { turn: 2, step: 1 })
+  response(33, [text('second')], usage, { turn: 2, step: 1 })
+  const f = fold(events, 40)
+  assert.deepEqual(
+    f.timeline.map((x) => [x.n, x.turn, x.step, x.activeMs, x.tools, x.input, x.output]),
+    [
+      [1, 1, 1, 4, 1, 100, 15],
+      [2, 2, 1, 8, 0, 100, 15],
+    ],
+  )
+  assert.equal(f.input, 200)
+  assert.equal(f.activeMs, 16)
+})
