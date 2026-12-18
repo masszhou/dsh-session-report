@@ -2,9 +2,9 @@
 
 A DSH conversation tab for one session, not a leaderboard. Local observations, tool evidence and optional model judgments are kept separate. There is no overall grade.
 
-打开会话顶部 **Statistics** 旁的 **SessionReport**，查看当前会话。切换轮次或步骤，选择一根柱形查看当时的生成构成、用量或工具调用。红色数字表示时间区间内记录到的失败事件，并非错误率。左右键移动选择，Home / End 跳到首尾。快照在打开和会话运行状态变化时更新；长任务中可点“刷新”。
+打开会话顶部 **Statistics** 旁的 **Report**，查看当前会话。切换轮次或步骤，选择一根柱形查看当时的生成构成、用量或工具调用。红色数字表示时间区间内记录到的失败事件，并非错误率。左右键移动选择，Home / End 跳到首尾。快照在打开和会话运行状态变化时更新；长任务中可点“刷新”。
 
-插件界面默认跟随 DSH。在 SessionReport 右上角点击 **中文** 或 **English**，可为本浏览器单独保存界面语言。回顾生成语言独立选择，切换界面不会重新发送请求或改写历史。
+插件界面默认跟随 DSH。在 **插件 → 会话报告 → 报告界面语言** 选择「跟随 DSH」「简体中文」或「English」。选择自动保存，同一 DSH 配置下的会话和浏览器共享设置，不再读取旧版浏览器偏好。回顾生成语言独立选择，切换界面不会重新发送请求或改写历史。
 
 ## 五个视图
 
@@ -38,6 +38,6 @@ A DSH conversation tab for one session, not a leaderboard. Local observations, t
 
 ## Installation and verification
 
-For updates, add `git+https://github.com/masszhou/dsh-plugin-index.git` in **Plugins → Discover** and install **Session report** (`dsh-session-report`). Refresh the index for new versions. The release points to an exact commit on `main`; installing a local link instead is for development only. When switching from the former local plugin, remove the old link first. Keep its review data directory intact. No build, third-party runtime dependency, separate server, or Context plugin is needed. The tab follows Statistics; use the view overflow menu when space is limited. Use **中文 / English** to switch only this UI. The tab always reads **SessionReport**.
+For updates, add `git+https://github.com/masszhou/dsh-plugin-index.git` in **Plugins → Discover** and install **Session report** (`dsh-session-report`). Refresh the index for new versions. The release points to an exact commit on `main`; installing a local link instead is for development only. When switching from the former local plugin, remove the old link first. Keep its review data directory intact. No build, separate server or Context plugin is needed. DSH installs the schema dependency. The tab follows Statistics; use the view overflow menu when space is limited. Choose **Plugins → Session report → Report language** to set the interface language across this profile. The tab always reads **Report**.
 
-Developed against DSH 0.2.3-alpha.2 and Node 24. Run `node --check client.js && node --check index.js && node --test` for syntax and offline tests. Tests use synthetic sessions and model responses without contacting a provider. For manual verification, compare a long task with a short session, inspect a known failed command and a URL with a query, then check the preview and cancel. Only run a real review with an approved provider and inspected content.
+Developed against DSH 0.2.3-alpha.2 and Node 24. Run `npm ci --ignore-scripts`, then `node --check client.js && node --check index.js && node --test` for syntax and offline tests. Tests use synthetic sessions and model responses without contacting a provider. For manual verification, compare a long task with a short session, inspect a known failed command and a URL with a query, then check the preview and cancel. Only run a real review with an approved provider and inspected content.

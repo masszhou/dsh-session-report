@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-report",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Explore one DSH session's timeline, evidence and independent model retrospectives.",
   "private": true,
   "type": "module",
@@ -35,5 +35,8 @@
   },
   "engines": {
     "dsh": "^0.2.3-alpha.2"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.19.0"
   }
 }

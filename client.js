@@ -8,7 +8,17 @@ window.__ModuleLoader__.load({
       stored: ['Retrospective saved locally.', '回顾已保存在本机。'],
       language: ['Review language', '回顾语言'],
       title: ['SessionReport', 'SessionReport'],
-      switchUI: ['Switch report UI to Chinese', '将报告界面切换为英文'],
+      tab: ['Report', 'Report'],
+      interfaceLanguage: ['Report language', '报告界面语言'],
+      auto: ['Follow DSH', '跟随 DSH'],
+      scope: [
+        'Applies to all sessions in this profile. Review output language is selected separately.',
+        '适用于当前配置下的所有会话。回顾生成语言可单独选择。',
+      ],
+      saving: ['Saving…', '正在保存…'],
+      saved: ['Saved', '已保存'],
+      readOnly: ['Settings are read-only.', '设置为只读。'],
+      rejected: ['Not saved. Please try again.', '未保存，请重试。'],
       overview: ['Overview', '概览'],
       failures: ['Failure events', '失败事件'],
       web: ['Network & memory', '联网与记忆'],
@@ -149,7 +159,7 @@ window.__ModuleLoader__.load({
       ['en', 'zh'].map((lang, i) => [lang, Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, v[i]]))]),
     )
     const css = `
-    .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-brand-primary);--green:var(--dsw-alias-state-success-primary);--amber:var(--dsw-alias-state-warn-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
+    .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--amber:var(--dsw-alias-state-warn-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
     .slc *{box-sizing:border-box;min-width:0}.slc main{max-width:1120px;margin:auto;padding:20px 24px calc(var(--dsh-composer-height,152px) + 32px)}
     .slc h2,.slc h3,.slc p{margin:0}.slc h2{font-size:19px;letter-spacing:-.03em}.slc h3{font-size:14px;font-weight:600}.slc small,.slc p{font-size:12px;color:var(--muted)}
     .slc .flex,.slc .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.slc .row{justify-content:space-between}.slc .stack{display:grid;gap:14px}.slc .space{margin-top:14px}
@@ -204,34 +214,89 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       ctx.effect(() => ctx.locale.register(ns, dicts))
       const translate = ctx.locale.bind(ns)
-      const preference = `${ns}:ui-language`
-      const listeners = new Set()
-      let override
-      try {
-        const saved = window.localStorage.getItem(preference)
-        if (saved === 'en' || saved === 'zh') override = saved
-      } catch {
-        /* Storage may be disabled in private windows. */
-      }
-      const language = () => override ?? (ctx.locale.getLocale().active.startsWith('zh') ? 'zh' : 'en')
+      const form = ctx.configForms.get(ns)
       const subscribe = (notify) => {
-        listeners.add(notify)
-        const dispose = ctx.locale.subscribe(notify)
+        const stopForm = form.subscribe(notify)
+        const stopLocale = ctx.locale.subscribe(notify)
         return () => {
-          listeners.delete(notify)
-          dispose()
+          stopForm()
+          stopLocale()
         }
       }
-      const switchLanguage = () => {
-        override = language() === 'zh' ? 'en' : 'zh'
-        try {
-          window.localStorage.setItem(preference, override)
-        } catch {
-          /* Keep the in-memory choice. */
-        }
-        for (const notify of listeners) notify()
+      const preference = () => {
+        const value = form.getSnapshot().value?.uiLanguage
+        return value === 'zh' || value === 'en' ? value : 'auto'
       }
-      const t = (key) => dicts[override]?.[key] ?? translate(key)
+      const language = () => {
+        const current = preference()
+        return current === 'auto' ? (ctx.locale.getLocale().active.startsWith('zh') ? 'zh' : 'en') : current
+      }
+      const t = (key) => dicts[preference()]?.[key] ?? translate(key)
+      const settingsSnapshot = () => form.getSnapshot()
+      function LanguageSettings({ view }) {
+        const state = React.useSyncExternalStore(subscribe, settingsSnapshot)
+        const [feedback, setFeedback] = useState('')
+        const current = preference()
+        const options = { auto: translate('auto'), zh: '简体中文', en: 'English' }
+        if (view === 'summary') return options[current]
+        async function save(event) {
+          const next = event.target.value
+          setFeedback('saving')
+          try {
+            const accepted = await form.set('uiLanguage', next)
+            setFeedback(accepted && preference() === next ? 'saved' : 'rejected')
+          } catch {
+            setFeedback('rejected')
+          }
+        }
+        const status =
+          state.status !== 'ready'
+            ? state.status === 'loading'
+              ? 'loading'
+              : 'UNAVAILABLE'
+            : !state.writable
+              ? 'readOnly'
+              : feedback
+        return h(
+          'div',
+          { style: { display: 'grid', gap: 6, paddingBlock: 12 } },
+          h(
+            'label',
+            {
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+              },
+            },
+            translate('interfaceLanguage'),
+            h(
+              'select',
+              {
+                value: current,
+                onChange: save,
+                disabled: state.status !== 'ready' || !state.writable || feedback === 'saving',
+                style: {
+                  font: 'inherit',
+                  color: 'var(--dsw-alias-label-primary)',
+                  background: 'var(--dsw-alias-bg-layer-1)',
+                  border: '1px solid var(--dsw-alias-border-l2)',
+                  borderRadius: 8,
+                  padding: '6px 10px',
+                },
+              },
+              ...Object.entries(options).map(([value, label]) => h('option', { key: value, value }, label)),
+            ),
+          ),
+          h('small', { style: { color: 'var(--dsw-alias-label-secondary)' } }, translate('scope')),
+          status && h('small', { role: status === 'rejected' ? 'alert' : 'status' }, translate(status)),
+        )
+      }
+      ctx.slots.inject('plugins.bundle.config', () =>
+        ctx.slots.register({ name: 'plugins.bundle.config', key: ns, locale: ns }, LanguageSettings),
+      )
       const warn = (msg) =>
         h('p', { className: 'bad', role: 'alert' }, t(Object.hasOwn(labels, msg) ? msg : 'UNAVAILABLE'))
       const dot = (key, tint) =>
@@ -737,10 +802,6 @@ window.__ModuleLoader__.load({
               ),
               div(
                 'flex',
-                button(locale === 'zh' ? 'English' : '中文', switchLanguage, {
-                  title: t('switchUI'),
-                  lang: locale === 'zh' ? 'en' : 'zh',
-                }),
                 button(t('update'), () => refresh((x) => x + 1), { disabled: main.loading }),
                 page !== 'reviews' && button(t('newReview'), () => select('reviews'), { className: 'cta' }),
               ),
@@ -775,12 +836,12 @@ window.__ModuleLoader__.load({
             id: 'session-report',
             order: 50,
             locale: ns,
-            label: () => t('title'),
+            label: () => t('tab'),
           },
           (props) => h(Page, { ...props, key: props.sessionId }),
         ),
       )
     }
-    return { inject: ['slots', 'locale'], apply }
+    return { inject: ['slots', 'locale', 'configForms'], apply }
   },
 })

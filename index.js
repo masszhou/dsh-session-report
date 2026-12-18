@@ -1,10 +1,12 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import z from '@deepseek-ai/schemastery'
 import { fold } from './fold.js'
 import { audit } from './audit.js'
 import { createReviews } from './review.js'
 
 export const name = 'dsh-session-report'
+export const Config = z.object({ uiLanguage: z.union(['auto', 'zh', 'en']).default('auto').volatile() })
 export const inject = ['connection', 'sessionQuery']
 const errors = new Set([
   'PREVIEW_EXPIRED',

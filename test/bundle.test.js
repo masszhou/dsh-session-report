@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { name } from '../index.js'
+import { name, Config } from '../index.js'
 
 const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
 
@@ -18,9 +18,22 @@ test('Discover pin, loader, package and tab share the report identity', () => {
   assert.ok(client.includes(`id: '${name}'`))
   assert.ok(client.includes(`'/api/${name}'`))
   assert.match(client, /title: \['SessionReport', 'SessionReport'\]/)
-  assert.doesNotMatch(client, /\.setLocale\(/)
+  assert.match(client, /tab: \['Report', 'Report'\]/)
+  assert.match(client, /label: \(\) => t\('tab'\)/)
+  assert.match(client, /--blue:var\(--dsw-alias-link/)
+  assert.doesNotMatch(client, /\.setLocale\(|localStorage|switchLanguage/)
+  assert.match(client, /plugins\.bundle\.config/)
+  assert.match(client, /form\.set\('uiLanguage', next\)/)
   for (const language of ['zh', 'en']) {
     const { meta } = JSON.parse(read(`locale/${language}.json`))
-    assert.ok(meta.title && meta.description.includes('SessionReport'))
+    assert.ok(meta.title && meta.description.includes('Report'))
   }
+})
+
+test('native profile config only accepts supported live language settings', () => {
+  assert.equal(Config({}).uiLanguage.get(), 'auto')
+  for (const uiLanguage of ['auto', 'en', 'zh']) assert.equal(Config({ uiLanguage }).uiLanguage.get(), uiLanguage)
+  assert.throws(() => Config({ uiLanguage: 'other' }))
+  const { uid, refs } = Config.toJSON()
+  assert.equal(refs[refs[uid].dict.uiLanguage].meta.volatile, true)
 })
