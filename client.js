@@ -48,9 +48,38 @@ window.__ModuleLoader__.load({
       ],
       PREVIEW_EXPIRED: ['Preview expired or already used. Preview again.', '预览过期或已使用，请重新预览。'],
       MODEL_UNAVAILABLE: ['Model unavailable. Choose another model.', '模型不可用，请重新选择。'],
+      REVIEW_UNKNOWN: [
+        'Result unknown. Refresh history before sending another request.',
+        '生成结果未知，请先刷新回顾记录，确认未保存后再发送。',
+      ],
       REVIEW_FAILED: [
-        'Generation failed or timed out. Check the provider and retry.',
-        '生成失败或超时，请检查供应商后重试。',
+        'Generation did not finish. Check the provider or try another model.',
+        '生成未完成，请检查供应商或换用其他模型。',
+      ],
+      REVIEW_EFFORT: [
+        'The model rejected the reasoning level. Check the model settings or select another model.',
+        '模型不接受当前推理强度，请检查模型配置或更换模型。',
+      ],
+      REVIEW_AUTH: [
+        'Access denied. Check credentials and model permissions.',
+        '访问被拒绝，请检查供应商凭据和模型权限。',
+      ],
+      REVIEW_RATE_LIMIT: ['Provider rate limit reached. Try again later.', '供应商限流，请稍后重试。'],
+      REVIEW_TIMEOUT: [
+        'Generation timed out. Check the connection or try a faster model.',
+        '生成超时，请检查网络或换用响应更快的模型。',
+      ],
+      REVIEW_REJECTED: [
+        'Provider rejected the request. Check model compatibility.',
+        '供应商拒绝请求，请检查模型兼容性。',
+      ],
+      REVIEW_PROVIDER: [
+        'Provider unavailable. Check the connection and try again later.',
+        '暂时无法访问供应商，请检查网络后重试。',
+      ],
+      REVIEW_TRUNCATED: [
+        'Output limit reached before the review finished. Try another model.',
+        '回顾尚未完成就达到了输出上限，请换用其他模型。',
       ],
       INVALID_REVIEW: [
         'The reply did not match the review format. Nothing was saved.',
@@ -208,7 +237,7 @@ window.__ModuleLoader__.load({
         body: JSON.stringify({ sessionId, action, ...fields }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
+      if (!res.ok) throw new Error(data?.error || (action === 'run' ? 'REVIEW_UNKNOWN' : 'UNAVAILABLE'))
       return data
     }
     function apply(ctx) {
@@ -696,7 +725,9 @@ window.__ModuleLoader__.load({
               showSuccess(true)
             }
           } catch (e) {
-            setError(e.message)
+            setError(
+              Object.hasOwn(labels, e?.message) ? e.message : action === 'run' ? 'REVIEW_UNKNOWN' : 'UNAVAILABLE',
+            )
           } finally {
             if (action === 'run') setPreview(null)
             lock.current = false

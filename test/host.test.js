@@ -165,3 +165,27 @@ test('reject malformed or cross-origin simple posts and mask handler errors', as
   assert.deepEqual(await (await call(handler, 'overview')).json(), { error: 'UNAVAILABLE' })
   assert.equal(released, 1)
 })
+
+test('review HTTP failure response contains only known error categories', async () => {
+  for (const code of [
+    'REVIEW_EFFORT',
+    'REVIEW_TIMEOUT',
+    'REVIEW_AUTH',
+    'REVIEW_RATE_LIMIT',
+    'REVIEW_REJECTED',
+    'REVIEW_TRUNCATED',
+    'REVIEW_PROVIDER',
+    'unknown-private',
+  ]) {
+    const handler = route(
+      {},
+      {
+        run() {
+          throw Object.assign(new Error('private data'), { code })
+        },
+      },
+    )
+    const result = await call(handler, 'run', { id: 'preview', provider: 'p', model: 'm' })
+    assert.deepEqual(await result.json(), { error: code === 'unknown-private' ? 'UNAVAILABLE' : code })
+  }
+})

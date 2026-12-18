@@ -153,31 +153,80 @@ function interpretation(obj) {
   }
 }
 
+// Some Responses adapters turn an omitted effort into an unsupported wire value of "none".
+function reviewControls(_, info) {
+  const available = info.reasoning?.efforts?.map((item) => item.id) ?? []
+  const preferred = info.reasoning?.defaultEffort
+  const effort = [preferred, 'low', 'medium', 'high'].find(
+    (id) => id && id !== 'off' && id !== 'none' && available.includes(id),
+  )
+  return {
+    maxTokens: Math.min(info.defaultMaxTokens ?? 4096, 4096),
+    ...(effort ? { reasoningEffort: effort } : {}),
+  }
+}
+
+// Only a bounded category leaves the Host. Provider messages can contain request data.
+function providerError(error) {
+  const status = error?.status
+  const code = error?.code
+  if (
+    status === 401 ||
+    status === 403 ||
+    ['AUTHENTICATION_ERROR', 'NO_CREDENTIALS', 'INVALID_API_KEY', 'NO_API_KEY'].includes(code)
+  )
+    return 'REVIEW_AUTH'
+  if (status === 429 || code === 'RATE_LIMITED') return 'REVIEW_RATE_LIMIT'
+  if (status === 408 || status === 504 || code === 'TIMEOUT' || error?.name === 'TimeoutError')
+    return 'REVIEW_TIMEOUT'
+  if (
+    code === 'UNSUPPORTED_REASONING_EFFORT' ||
+    (typeof error?.message === 'string' && /reasoning[._ ]?effort/i.test(error.message))
+  )
+    return 'REVIEW_EFFORT'
+  if (code === 'INVALID_REQUEST' || code === 'UNSUPPORTED_OPTION' || (status >= 400 && status < 500))
+    return 'REVIEW_REJECTED'
+  if (status >= 500 || code === 'NETWORK_ERROR') return 'REVIEW_PROVIDER'
+  return 'REVIEW_FAILED'
+}
+
+function cancelledCode(signal) {
+  return signal.reason?.name === 'TimeoutError' ? 'REVIEW_TIMEOUT' : 'REVIEW_FAILED'
+}
+
 async function request(llm, provider, model, text, signal) {
   let deltas = '',
     blocks = '',
-    stopped = false
+    finish
   const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
   try {
-    for await (const chunk of llm.stream({
-      provider,
-      model,
+    const prepared = await llm.prepareCall?.({ provider, model }, signal, reviewControls)
+    signal.throwIfAborted()
+    const config = prepared?.config ?? { provider, model, maxTokens: 4096 }
+    for await (const chunk of (prepared ?? llm).stream({
+      ...config,
       messages,
       signal,
       purpose: 'session-report',
-      maxTokens: 4096,
     })) {
       signal.throwIfAborted()
+      if (
+        finish ||
+        chunk.type === 'tool-call-delta' ||
+        chunk.blockType === 'tool-call' ||
+        chunk.block?.type === 'tool-call'
+      )
+        throw failure('REVIEW_FAILED')
       if (chunk.type === 'text-delta') deltas += chunk.text
       if (chunk.type === 'block-end' && chunk.block.type === 'text') blocks += chunk.block.text
-      if (chunk.type === 'finish') stopped = chunk.reason.kind === 'stop'
-      if (deltas.length > 16_384 || blocks.length > 16_384 || chunk.type === 'tool-call-delta')
-        throw failure('REVIEW_FAILED')
+      if (chunk.type === 'finish') finish = chunk.reason
+      if (deltas.length > 16_384 || blocks.length > 16_384) throw failure('REVIEW_FAILED')
     }
-  } catch {
-    throw failure('REVIEW_FAILED')
+  } catch (error) {
+    throw failure(signal.aborted ? cancelledCode(signal) : providerError(error))
   }
-  if (!stopped) throw failure('REVIEW_FAILED')
+  if (finish?.kind === 'max-tokens') throw failure('REVIEW_TRUNCATED')
+  if (finish?.kind !== 'stop') throw failure(providerError(finish?.failure))
   try {
     const json = (blocks || deltas).trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1')
     return interpretation(JSON.parse(json))
@@ -294,10 +343,10 @@ export function createReviews(ctx, dir) {
       if (unload.signal.aborted) throw failure('REVIEW_FAILED')
       const signal = AbortSignal.any([unload.signal, AbortSignal.timeout(120_000)])
       const cancelled = new Promise((_, reject) =>
-        signal.addEventListener('abort', () => reject(failure('REVIEW_FAILED')), { once: true }),
+        signal.addEventListener('abort', () => reject(failure(cancelledCode(signal))), { once: true }),
       )
       const result = await Promise.race([request(llm, provider, model, draft.text, signal), cancelled])
-      if (signal.aborted) throw failure('REVIEW_FAILED')
+      if (signal.aborted) throw failure(cancelledCode(signal))
       const record = { id: randomUUID(), at: Date.now(), provider, model, facts: draft.facts, ...result }
       await save(dir, sessionId, record)
       return record

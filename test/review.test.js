@@ -206,7 +206,9 @@ test('malformed, partial or failed output is never recorded or exposed', async (
       yield { type: 'text-delta', text: JSON.stringify(sample) }
       if (reason) yield { type: 'finish', reason: { kind: reason, failure: { message: 'PRIVATE' } } }
     }
-    await assert.rejects(send(preview().id), { message: 'REVIEW_FAILED' })
+    await assert.rejects(send(preview().id), {
+      message: reason === 'max-tokens' ? 'REVIEW_TRUNCATED' : 'REVIEW_FAILED',
+    })
   }
   llm.stream = () => {
     throw new Error('PRIVATE')
@@ -292,10 +294,66 @@ test('common key assignments and provider token prefixes stay out of previews', 
 test('normalize hidden separators before masking preview and stored feedback', async (t) => {
   const value = 'token\0=TESTVALUE'
   const { preview, send, service } = await setup(t, () => from(JSON.stringify({ ...sample, mistakes: value })))
-  const content = ['private_key=', 'SECRET_KEY_BASE=', 'token\0=', 'api\u200bkey:'].map((k) => k + 'TESTVALUE').join('\n')
+  const content = ['private_key=', 'SECRET_KEY_BASE=', 'token\0=', 'api\u200bkey:']
+    .map((k) => k + 'TESTVALUE')
+    .join('\n')
   const draft = preview('sid', [user(text(content)), answer(text(content))])
   assert.doesNotMatch(draft.text, /TESTVALUE/)
   const record = await send(draft.id)
   assert.doesNotMatch(record.mistakes, /TESTVALUE/)
   assert.deepEqual(await service.history('sid'), [record])
+})
+
+test('prepared reviews use supported reasoning, honor configured caps and never retry', async (t) => {
+  const { llm, send, preview, calls } = await setup(t)
+  const cases = [
+    [undefined, undefined],
+    [{ efforts: [{ id: 'off' }, { id: 'medium' }, { id: 'low' }] }, 'low'],
+    [{ defaultEffort: 'off', efforts: [{ id: 'medium' }] }, 'medium'],
+    [{ defaultEffort: 'high', efforts: [{ id: 'low' }, { id: 'high' }] }, 'high'],
+    [{ efforts: [{ id: 'off' }] }, undefined],
+  ]
+  for (const [reasoning, expected] of cases) {
+    llm.prepareCall = async (route, signal, configure) => {
+      const config = { ...route, ...configure({}, { reasoning, defaultMaxTokens: 3000 }) }
+      assert.equal(signal.aborted, false)
+      return {
+        config,
+        stream: (options) => {
+          assert.equal(options.model, 'model')
+          assert.equal(options.reasoningEffort, expected)
+          assert.equal(options.maxTokens, 3000)
+          return llm.stream(options)
+        },
+      }
+    }
+    const draft = preview()
+    await send(draft.id)
+    assert.equal(calls.at(-1).messages[0].content[0].text, draft.text)
+    assert.equal(calls.at(-1).maxTokens, 3000)
+  }
+  assert.equal(calls.length, cases.length)
+})
+
+test('provider failures have safe, actionable categories without leaking raw messages', async (t) => {
+  const { llm, send, preview, service } = await setup(t)
+  for (const [failure, code] of [
+    [{ status: 400, message: 'PRIVATE reasoning.effort=none is not supported' }, 'REVIEW_EFFORT'],
+    [{ code: 'UNSUPPORTED_REASONING_EFFORT' }, 'REVIEW_EFFORT'],
+    [{ status: 400 }, 'REVIEW_REJECTED'],
+    [{ status: 401 }, 'REVIEW_AUTH'],
+    [{ status: 403 }, 'REVIEW_AUTH'],
+    [{ status: 429 }, 'REVIEW_RATE_LIMIT'],
+    [{ code: 'TIMEOUT' }, 'REVIEW_TIMEOUT'],
+    [{ status: 502 }, 'REVIEW_PROVIDER'],
+  ]) {
+    for (const throws of [false, true]) {
+      llm.stream = async function* () {
+        if (throws) throw Object.assign(new Error('PRIVATE'), failure)
+        yield { type: 'finish', reason: { kind: 'error', failure: { message: 'PRIVATE', ...failure } } }
+      }
+      await assert.rejects(send(preview().id), { message: code, code })
+    }
+  }
+  assert.deepEqual(await service.history('sid'), [])
 })
