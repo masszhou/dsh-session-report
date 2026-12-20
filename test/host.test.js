@@ -94,6 +94,47 @@ test('route registration and disposal follow plugin scope, without agent tools',
   assert.equal(current, null)
 })
 
+test('rc.4 preset selection before the first turn stays out of metrics and review excerpts', async () => {
+  const events = [
+    { type: 'agent-preset/selected', data: { agentPreset: 'private-preset' } },
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Task' }] } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    {
+      type: 'assistant/message',
+      data: {
+        turn: 1, step: 1, stream: [],
+        message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
+        usage: { inputTokens: 18, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 7 },
+      },
+    },
+    { type: 'step/end', data: { turn: 1, step: 1 } },
+    { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+  ].map((event, seq) => ({ ...event, seq, time: seq * 100 }))
+  let released = 0
+  const reviews = createReviews({})
+  const handler = route({
+    async observeSession(id, { projectionMode, signal }) {
+      assert.equal(projectionMode, 'none')
+      signal.throwIfAborted()
+      return {
+        events, header: { id, createdAt: 0 }, inheritedEventCount: 0, source: 'prepared',
+        [Symbol.dispose]() { released++ },
+      }
+    },
+  }, reviews)
+  try {
+    const { facts } = await (await call(handler, 'overview')).json()
+    assert.deepEqual([facts.turns.length, facts.activeMs, facts.steps, facts.input, facts.output], [1, 500, 1, 22, 7])
+    const { text } = await (await call(handler, 'preview')).json()
+    assert.match(text, /Done/)
+    assert.doesNotMatch(text, /private-preset/)
+    assert.equal(released, 2)
+  } finally {
+    reviews.dispose()
+  }
+})
+
 test('children skip ordinary forks, isolate missing children and release each lease', async () => {
   const node = (id, parentSession, descendants = [], origin = 'subagent') => ({
     session: { header: { id, parentSession, origin } },
@@ -106,6 +147,8 @@ test('children skip ordinary forks, isolate missing children and release each le
       descendants: [
         node('direct', 'root', [node('nested', 'direct')]),
         node('fork', 'root', [], null),
+        node('side', 'root', [], 'side'),
+        node('rewind', 'root', [], 'rewind'),
         node('unrelated', 'other'),
         node('missing', 'root'),
       ],

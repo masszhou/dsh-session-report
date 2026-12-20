@@ -12,6 +12,7 @@ test('Discover pin, loader, package and tab share the report identity', () => {
   assert.equal(pkg.repository.url, `git+https://github.com/masszhou/${name}.git`)
   assert.equal(pkg.scripts, undefined)
   assert.match(pkg.engines.dsh, /0\.2\.3-alpha\.2/)
+  assert.ok(pkg.engines.dsh.split(' || ').includes('=0.3.0-rc.4'))
   const patch = read(pkg.dsh.bundle.patch)
   assert.ok(patch.includes(`id: ${name}\n`) && patch.includes(`name: ${name}\n`))
   const client = read(pkg.exports['./client'])
