@@ -78,6 +78,9 @@ test('closed and open turns exclude idle time; provider accounting and estimates
       start: 0,
       end: 100,
       activeMs: 100,
+      cacheRead: 70,
+      peakInput: 120,
+      peakStep: 2,
       input: 220,
       output: 21,
       tools: 1,
@@ -92,6 +95,9 @@ test('closed and open turns exclude idle time; provider accounting and estimates
       start: 90000,
       end: 90100,
       activeMs: 100,
+      cacheRead: null,
+      peakInput: null,
+      peakStep: null,
       input: null,
       output: null,
       tools: 0,
@@ -114,6 +120,10 @@ test('absent samples are not zero, zero counters are measured and output bounds 
     'input',
     'output',
     'cacheRead',
+    'cacheWrite',
+    'uncached',
+    'latestInput',
+    'peakInput',
     'reasoning',
     'answer',
     'args',
@@ -322,4 +332,47 @@ test('mixed replies leave both categories on replacement and only visible text c
   assert.equal(after.contextMix.injected, 9)
   assert.equal(after.context, 24)
   assert.equal(after.output, 45)
+})
+
+test('latest and peak are individual prompts while cache reads accumulate by turn and step', () => {
+  const { events, start, end, emit, response } = log()
+  start(1, 18)
+  emit('step/start', 2, { step: 55 })
+  response(3, [text('peak')], { inputTokens: 1812, cacheReadTokens: 850896, outputTokens: 63 })
+  emit('step/end', 4, { step: 55 })
+  emit('step/start', 5, { step: 56 })
+  response(6, [text('next')], usage)
+  end(7, 18)
+  start(8, 19)
+  emit('step/start', 9, { step: 1 })
+  emit('assistant/attempt', 10, {})
+  assert.equal(fold(events).latestInput, null)
+  end(11, 19)
+  start(12, 20)
+  emit('compaction/summary', 13, { usage: { inputTokens: 900000, cacheReadTokens: 15, outputTokens: 50 } })
+  emit('step/start', 14, { step: 1 })
+  response(15, [text('latest')], { inputTokens: 10, cacheReadTokens: 0, outputTokens: 2 })
+  end(16, 20)
+  const f = fold(events)
+  assert.deepEqual([f.latestInput, f.peakInput, f.peakTurn, f.peakStep], [10, 852708, 18, 55])
+  assert.deepEqual(f.turns.map(t => [t.cacheRead, t.peakInput, t.peakStep]), [
+    [850966, 852708, 55], [null, null, null], [15, 10, 1],
+  ])
+  assert.deepEqual(f.timeline.map(s => s.cacheRead), [850896, 70, null, 0])
+  assert.equal(f.cacheRead, 850981)
+  assert.equal(f.uncached, 901832)
+  assert.equal(f.cacheWrite, 20)
+  assert.equal(f.input, f.cacheRead + f.cacheWrite + f.uncached)
+})
+
+test('inherited usage and assistant replacements do not create a peak or inflate cache reads', () => {
+  const { events, start, end, emit, response } = log()
+  const inherited = response(1, [text('old')], usage)
+  emit('session/end-seed', 2, { inherited: true })
+  start(3, 5)
+  response(4, [text('new')], { inputTokens: 1, outputTokens: 2, cacheWriteTokens: 3 })
+  emit('assistant/message', 5, { usage, message: { content: [text('edit')] } }, replace(inherited))
+  end(6, 5)
+  const f = fold(events)
+  assert.deepEqual([f.latestInput, f.peakInput, f.peakTurn, f.cacheRead, f.uncached], [4, 4, 5, null, 1])
 })

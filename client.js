@@ -108,10 +108,23 @@ window.__ModuleLoader__.load({
       active: ['Time in turns', '轮内耗时'],
       tools: ['Tool calls', '工具调用'],
       tokens: ['Total tokens', '总 Token'],
+      cumulative: ['Cumulative usage', '累计用量'],
+      latestInput: ['Latest context', '最近一次输入'],
+      uncached: ['Uncached input', '未缓存输入'],
+      cacheWrite: ['Cache write', '缓存写入'],
+      peakInput: ['Peak input', '单次输入峰值'],
+      highestRead: ['Highest cache read', '缓存读取最多'],
+      gain: ['Largest increase', '最大增量'],
+      vsTurn: ['vs previous turn', '较上一轮'],
+      vsStep: ['vs previous step', '较上一步'],
+      peakNote: ['Largest reported prompt per bar, including cached input', '每柱取单次上报输入的最大值，含缓存'],
+      readNote: ['Cache tokens read per bar · % of input', '每柱为该段缓存读取量，百分比为其占输入的比例'],
+      missingUsage: ['Not reported', '未上报'],
+      estimateGap: ['Estimate − reported input', '估算值 − 上报输入'],
       input: ['Input', '输入'],
       output: ['Output', '输出'],
       cache: ['Cache read', '缓存读取'],
-      system: ['System prompt · latest input', '系统提示词 · 最近输入'],
+      system: ['System prompt · estimated share', '系统提示词 · 估算占比'],
       mixed: ['Latest input mix · estimated tokens', '最近输入构成 · 估算 Token'],
       prompt: ['System prompt', '系统提示词'],
       schemas: ['Tool schemas', '工具定义'],
@@ -165,8 +178,8 @@ window.__ModuleLoader__.load({
       generator: ['Input mix', '输入构成'],
       noTurn: ['No turns recorded yet.', '尚无轮次记录。'],
       blurb: [
-        'Elapsed span includes gaps. Time in turns includes waiting, not idle gaps between turns. Token totals include reported cache and compaction usage.',
-        '跨度含轮间间隔。轮内耗时包含等待，不含轮间空闲。总量含已上报的缓存及压缩用量。',
+        'Cumulative usage includes reported input, output and compaction. Uncached input excludes cache reads and writes. Latest context and peak input use ordinary requests including cache, excluding compaction. Cache read adds reported reads within each turn or step. A dash means no report. Changes compare adjacent bars with data. Elapsed span includes idle gaps between turns.',
+        '累计用量含已上报的输入、输出与压缩。未缓存输入不含缓存读写。最近一次输入和单次峰值取普通模型请求的上报输入，含缓存，不含压缩请求。缓存读取按轮或步累加已上报的读取量。横线表示未上报，仅在相邻两柱都有数据时计算变化。会话跨度含轮间空闲，轮内耗时含等待。',
       ],
       inherited: [
         'Inherited work excluded. Earlier prompts can still affect context.',
@@ -244,9 +257,13 @@ window.__ModuleLoader__.load({
     .slc .box{border:1px solid var(--line);border-radius:13px;padding:16px;background:var(--paper)}.slc .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
     .slc .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:12px}.slc .metrics b{display:block;font-size:19px;line-height:1.45;letter-spacing:-.025em;font-weight:550}
     .slc .headline{padding:16px;border-block:1px solid var(--line);background:linear-gradient(100deg,color-mix(in srgb,var(--blue) 5%,transparent),transparent)}.slc .headline b{font-size:22px}
+    .slc .totals{grid-template-columns:repeat(3,minmax(0,1fr))}.slc .sessionStats{margin-top:10px;column-gap:18px}.slc .sessionStats strong{font-weight:550;margin-left:5px}
+    .slc .jump{font-size:12px;padding:4px 8px;color:var(--blue);background:color-mix(in srgb,var(--blue) 5%,var(--paper));border-color:color-mix(in srgb,var(--blue) 22%,var(--line))}
+    .slc .bar .missing{position:absolute;bottom:22px;color:var(--muted)}.slc .bar .maxMark{position:absolute;left:2px;top:-3px;color:var(--blue);font-size:11px}
     .slc .chart{display:flex;align-items:stretch;gap:4px;height:148px;overflow-x:auto;padding:8px 4px 4px;background:repeating-linear-gradient(0deg,var(--line) 0 1px,transparent 1px 25%);border-bottom:1px solid var(--line)}
     .slc .bar{flex:1 0 32px;max-width:88px;white-space:nowrap;padding:0 2px;display:flex;justify-content:end;align-items:center;flex-direction:column;border:none;background:transparent;border-radius:4px;position:relative}
     .slc .bar:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--blue) 10%,transparent);outline:1px solid var(--blue)}.slc .bar i{width:85%;display:block;flex-shrink:0}.slc .bar em{position:absolute;top:-3px;right:0;font:inherit;font-weight:700;color:var(--red);background:var(--paper);border-radius:4px}
+    @container(min-width:681px){.slc .chart.dense{gap:3px}.slc .dense .bar{flex-basis:21px;padding-inline:0}.slc .dense .bar em{font-size:11px}.slc .dense .maxMark{left:0;font-size:9px}}
     .slc .mix{height:10px;border-radius:4px;overflow:hidden;display:flex;background:var(--soft)}.slc .dot{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:3px}.slc .line{border-top:1px solid var(--line);padding:9px 0}.slc .bad{color:var(--red)}.slc .ok{color:var(--green)}
     .slc details>summary{cursor:pointer;font-weight:550}.slc .log{display:grid;grid-template-columns:155px 110px 1fr;gap:6px;align-items:baseline}.slc code,.slc pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:inherit}.slc pre{max-height:38vh;overflow:auto;background:var(--soft);border-radius:8px;padding:12px;margin:0}
     .slc .history{border-left:2px solid var(--line);padding-left:16px;margin-left:5px}.slc .history summary{position:relative}.slc .history summary:before{content:'';position:absolute;left:-22px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--blue)}.slc .reviewrow{display:grid;grid-template-columns:155px 1fr;gap:6px}
@@ -276,6 +293,7 @@ window.__ModuleLoader__.load({
     @container(max-width:680px){.slc main{padding:12px 12px calc(var(--dsh-composer-height,152px) + 24px)}.slc .duo{grid-template-columns:1fr}.slc .box,.slc .headline{padding:12px}.slc .log{grid-template-columns:1fr 1fr}.slc .log>*:last-child{grid-column:1/-1}.slc .reviewrow{grid-template-columns:1fr}.slc .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.slc .headline b{font-size:18px}}
     `
     const fmt = (n) => (n == null ? '—' : n.toLocaleString())
+    const signed = (n) => (n > 0 ? '+' : '') + fmt(n)
     const pct = (n, d) => (n == null || !d ? '—' : `${+((100 * n) / d).toFixed(1)}%`)
     const duration = (ms) => {
       const s = Math.floor(ms / 1000)
@@ -518,8 +536,10 @@ window.__ModuleLoader__.load({
         const [selected, select] = useState(null)
         const scroller = useRef(null)
         const [granularity, choose] = useState(null)
-        const stepView =
-          f.timeline.length > 0 && (granularity === 'step' || (granularity === null && f.turns.length <= 3))
+        const showSteps = (view) =>
+          f.timeline.length > 0 &&
+          (granularity === 'step' || (granularity === null && f.turns.length <= 3 && view !== 'cache'))
+        const stepView = showSteps(mode)
         const turns = stepView ? f.timeline : f.turns
         const focus = turns.find((x) => x.n === selected) ?? turns.at(-1)
         useEffect(() => {
@@ -529,13 +549,37 @@ window.__ModuleLoader__.load({
         const groups =
           mode === 'generator'
             ? mix
-            : mode === 'total'
-              ? [
-                  ['input', inputColors.human],
-                  ['output', inputColors.schemas],
-                ]
-              : [['tools', inputColors.calls]]
-        const value = (x, k) => (mode === 'generator' ? x.contextMix?.[k] : x[k])
+            : mode === 'peakInput'
+              ? [['peakInput', inputColors.human]]
+              : [['cache', inputColors.schemas]]
+        const field = mode === 'cache' ? 'cacheRead' : 'peakInput'
+        const value = (x, k) => (mode === 'generator' ? x.contextMix?.[k] : x[field])
+        const location = (x) => stepView ? `T${x.turn} · S${x.step}` : `T${x.n}`
+        const peakLocation = (x) =>
+          !stepView && mode !== 'cache' && x.peakStep != null ? `${location(x)} · S${x.peakStep}` : location(x)
+        const delta = (index) => {
+          const current = turns[index]
+          const previous = turns[index - 1]
+          if (current[field] == null || previous?.[field] == null || current.n !== previous.n + 1) return null
+          return current[field] - previous[field]
+        }
+        let highest = null
+        let rise = null
+        for (let index = 0; index < turns.length; index++) {
+          const amount = turns[index][field]
+          if (amount != null && (highest == null || amount > turns[highest][field])) highest = index
+          const increase = delta(index)
+          if (increase != null && increase > 0 && (rise == null || increase > delta(rise))) rise = index
+        }
+        function jump(index) {
+          if (mode === 'generator') change('peakInput')
+          select(turns[index].n)
+          const chart = scroller.current
+          const bar = chart.children[index]
+          const offset = bar.getBoundingClientRect().left - chart.getBoundingClientRect().left
+          chart.scrollLeft += offset - (chart.clientWidth - bar.offsetWidth) / 2
+          bar.focus({ preventScroll: true })
+        }
         function navigate(event, index) {
           const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: turns.length - 1 }[
             event.key
@@ -563,13 +607,26 @@ window.__ModuleLoader__.load({
             ),
           1,
         )
-        const caption = (x) =>
-          [
+        const caption = (x, index) => {
+          const details = []
+          if (mode === 'generator') {
+            for (const [k] of groups) details.push(`${t(k)} ${fmt(value(x, k))}`)
+          } else if (x[field] == null) {
+            details.push(t('missingUsage'))
+          } else {
+            details.push(`${t(mode)} ${fmt(x[field])}`)
+            if (mode === 'cache') details.push(pct(x.cacheRead, x.input), `${t('input')} ${fmt(x.input)}`)
+            else if (!stepView && x.peakStep != null) details.push(`${t('step')} ${x.peakStep}`)
+            const diff = delta(index)
+            if (diff != null) details.push(`${t(stepView ? 'vsStep' : 'vsTurn')} ${signed(diff)}`)
+          }
+          return [
             stepView ? `${turnLabel(x.turn)} · ${t('step')} ${x.step}` : turnLabel(x.n),
-            ...groups.map(([k]) => `${t(k)} ${fmt(value(x, k))}`),
+            ...details,
             `${t('failures')} ${counts.get(x.n) ?? 0}`,
             duration(x.activeMs),
           ].join(' · ')
+        }
         return div(
           'box stack',
           div(
@@ -591,28 +648,55 @@ window.__ModuleLoader__.load({
               : heading(t('trend')),
             div(
               'flex switch',
-              ...['generator', 'total', 'tools'].map((k) =>
-                button(t(k), () => change(k), { key: k, 'aria-pressed': k === mode }),
+              ...['generator', 'peakInput', 'cache'].map((k) =>
+                button(
+                  t(k),
+                  () => {
+                    if (showSteps(k) !== stepView) select(null)
+                    change(k)
+                  },
+                  { key: k, 'aria-pressed': k === mode },
+                ),
               ),
+            ),
+          ),
+          highest != null && div(
+            'flex',
+            button(
+              `▲ ${t(mode === 'cache' ? 'highestRead' : 'peakInput')}  ${fmt(turns[highest][field])} · ${peakLocation(turns[highest])}`,
+              () => jump(highest),
+              { className: 'jump' },
+            ),
+            mode !== 'generator' && rise != null && button(
+              `${t('gain')} ${signed(delta(rise))} · ${location(turns[rise - 1])} → ${location(turns[rise])}`,
+              () => jump(rise),
+              { className: 'jump' },
             ),
           ),
           div(
             'flex helpRow',
             ...groups.map(([k, c]) => dot(k, c)),
             div('flex', dot('failures', color('red')), mode === 'generator' && h(Help)),
-            note(t('byTurn')),
+            note(t(mode === 'generator' ? 'byTurn' : mode === 'cache' ? 'readNote' : 'peakNote')),
           ),
           h(
             'div',
-            { className: 'chart', ref: scroller },
+            { className: !stepView && turns.length > 24 ? 'chart dense' : 'chart', ref: scroller },
             turns.map((x, index) =>
               button(
                 [
                   counts.has(x.n) && h('em', { key: 'error' }, counts.get(x.n)),
+                  mode !== 'generator' && index === highest && h('span', { key: 'max', className: 'maxMark' }, '▲'),
+                  mode !== 'generator' && x[field] == null && h('span', { key: 'missing', className: 'missing' }, '—'),
                   ...groups.map(([k, c]) =>
                     h('i', {
                       key: k,
-                      style: { height: `${((value(x, k) ?? 0) / peak) * 77}%`, background: c },
+                      style: {
+                        height: `${((value(x, k) ?? 0) / peak) * 77}%`,
+                        minHeight: mode !== 'generator' && x[field] > 0 ? 2 : 0,
+                        background: c,
+                        opacity: mode === 'generator' || index === highest ? 1 : 0.65,
+                      },
                     }),
                   ),
                   h('small', { key: 'n' }, x.n),
@@ -623,8 +707,8 @@ window.__ModuleLoader__.load({
                   className: 'bar',
                   tabIndex: focus.n === x.n ? 0 : -1,
                   onKeyDown: (event) => navigate(event, index),
-                  title: caption(x),
-                  'aria-label': caption(x),
+                  title: caption(x, index),
+                  'aria-label': caption(x, index),
                   'aria-pressed': focus.n === x.n,
                 },
               ),
@@ -632,7 +716,7 @@ window.__ModuleLoader__.load({
           ),
           div(
             'row',
-            h('strong', null, caption(focus)),
+            h('strong', null, caption(focus, turns.indexOf(focus))),
             note(`${date(focus.start)} · ${t('compactions')} ${focus.compactions}`),
           ),
         )
@@ -645,13 +729,23 @@ window.__ModuleLoader__.load({
         return div(
           'stack',
           div(
-            'headline metrics',
-            metric(t('tokens'), sum(f)),
-            metric(t('turns'), f.turns.length),
-            metric(t('active'), duration(f.activeMs)),
-            metric(t('span'), span),
-            metric(t('tools'), f.tools),
-            metric(t('compactions'), f.compactions),
+            'headline',
+            div(
+              'metrics totals',
+              metric(t('cumulative'), sum(f)),
+              metric(t('latestInput'), f.latestInput),
+              metric(t('uncached'), f.uncached),
+            ),
+            div(
+              'flex sessionStats',
+              ...[
+                ['turns', f.turns.length],
+                ['active', duration(f.activeMs)],
+                ['span', span],
+                ['tools', f.tools],
+                ['compactions', f.compactions],
+              ].map(([k, v]) => h('span', { key: k }, h('small', null, t(k)), h('strong', null, fmt(v)))),
+            ),
           ),
           h(Timeline, { f, a }),
           div(
@@ -670,12 +764,15 @@ window.__ModuleLoader__.load({
               ),
               ...mix.map(([k, c]) => row(dot(k, c), `${fmt(parts[k])} · ${pct(parts[k], total)}`)),
               row(t('generator'), fmt(total)),
+              total != null && f.latestInput != null && row(t('estimateGap'), signed(total - f.latestInput)),
             ),
             section(
               'total',
               row(t('input'), f.input),
               row(t('output'), f.output),
               row(t('cache'), `${fmt(f.cacheRead)} · ${pct(f.cacheRead, f.input)}`),
+              f.cacheWrite != null && row(t('cacheWrite'), f.cacheWrite),
+              row(t('uncached'), f.uncached),
               row(t('system'), `${fmt(f.system)} / ${fmt(f.context)} · ${pct(f.system, f.context)}`),
               row(t('coverage'), `${f.usageSamples} / ${f.steps}`),
             ),

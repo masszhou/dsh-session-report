@@ -10,6 +10,9 @@ function counters() {
     activeMs: 0,
     input: null,
     output: null,
+    cacheRead: null,
+    peakInput: null,
+    peakStep: null,
     reasoning: null,
     answer: null,
     args: null,
@@ -24,7 +27,7 @@ function add(target, key, amount) {
 
 // DSH's three input buckets are disjoint. Never add totalTokens or
 // reasoningTokens on top of them and outputTokens.
-function recordUsage(total, turn, usage, summary, step) {
+function recordUsage(total, turn, usage, summary, step, stepNumber) {
   const uncached = count(usage?.inputTokens)
   const read = count(usage?.cacheReadTokens)
   const write = count(usage?.cacheWriteTokens)
@@ -34,10 +37,20 @@ function recordUsage(total, turn, usage, summary, step) {
   for (const target of [total, turn, step]) {
     add(target, 'input', input)
     add(target, 'output', output)
+    add(target, 'cacheRead', read)
+    if (target && !summary && (target.peakInput == null || input > target.peakInput)) {
+      target.peakInput = input
+      target.peakStep = step?.step ?? stepNumber ?? null
+      if (target === total) total.peakTurn = turn?.n ?? null
+    }
   }
-  add(total, 'cacheRead', read)
+  add(total, 'uncached', uncached)
+  add(total, 'cacheWrite', write)
   if (summary) add(total, 'compactionTokens', input + output)
-  else total.usageSamples++
+  else {
+    total.latestInput = input
+    total.usageSamples++
+  }
 }
 
 function blockSize(block) {
@@ -191,7 +204,10 @@ export function fold(events, now = Date.now()) {
     ...counters(),
     turns: [],
     timeline: [],
-    cacheRead: null,
+    uncached: null,
+    cacheWrite: null,
+    latestInput: null,
+    peakTurn: null,
     replies: 0,
     commits: 0,
     artifacts: 0,
@@ -228,6 +244,8 @@ export function fold(events, now = Date.now()) {
     const { type, data, time, surfaceOp } = events[i]
     if ((type === 'assistant/message' || type === 'assistant/attempt') && surfaceOp?.op !== 'replace') {
       const mix = surface.snapshot()
+      // Do not compare the latest mix with usage from an earlier request.
+      total.latestInput = null
       total.contextMix = mix
       total.system = mix?.prompt ?? null
       total.context = mix ? Object.values(mix).reduce((a, b) => a + b, 0) : null
@@ -260,7 +278,7 @@ export function fold(events, now = Date.now()) {
       case 'assistant/message':
         if (surfaceOp?.op === 'replace') break
         total.steps++
-        recordUsage(total, turn, data.usage, false, step)
+        recordUsage(total, turn, data.usage, false, step, data.step)
         recordGeneration(total, turn, data, step)
         break
       case 'compaction/summary':
