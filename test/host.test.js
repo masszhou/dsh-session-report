@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply, route } from '../index.js'
-import { createReviews } from '../review.js'
 
 const endpoint = 'https://localhost/api/dsh-session-report'
 const headers = { 'content-type': 'application/json', 'x-session-report': '1' }
@@ -62,6 +61,7 @@ test('route registration and disposal follow plugin scope, without agent tools',
   const cleanup = []
   let current
   apply({
+    on: (name) => assert.equal(name, 'session/event'),
     effect: (fn) => cleanup.push(fn()),
     connection: {
       fetch: {
@@ -86,10 +86,7 @@ test('route registration and disposal follow plugin scope, without agent tools',
   assert.equal(data.facts.input, 15)
   assert.equal(data.evidence.failures.length, 1)
   assert.equal(data.evidence.network[0].status, 'failed')
-  assert.doesNotMatch(
-    JSON.stringify(data),
-    /password|leak|hidden result|private reasoning|Own question|inherited secret/,
-  )
+  assert.doesNotMatch(JSON.stringify(data), /private reasoning|Own question|inherited secret/)
   for (const dispose of cleanup.reverse()) await dispose()
   assert.equal(current, null)
 })
@@ -103,7 +100,9 @@ test('rc.4 preset selection before the first turn stays out of metrics and revie
     {
       type: 'assistant/message',
       data: {
-        turn: 1, step: 1, stream: [],
+        turn: 1,
+        step: 1,
+        stream: [],
         message: { role: 'assistant', content: [{ type: 'text', text: 'Done' }] },
         usage: { inputTokens: 18, cacheReadTokens: 3, cacheWriteTokens: 1, outputTokens: 7 },
       },
@@ -112,21 +111,32 @@ test('rc.4 preset selection before the first turn stays out of metrics and revie
     { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
   ].map((event, seq) => ({ ...event, seq, time: seq * 100 }))
   let released = 0
-  const reviews = createReviews({})
-  const handler = route({
-    async observeSession(id, { projectionMode, signal }) {
-      assert.equal(projectionMode, 'none')
-      signal.throwIfAborted()
-      return {
-        events, header: { id, createdAt: 0 }, inheritedEventCount: 0, source: 'prepared',
-        [Symbol.dispose]() { released++ },
-      }
+  const reviews = { schedule: (_, turns) => turns, dispose() {} }
+  const handler = route(
+    {
+      async observeSession(id, { projectionMode, signal }) {
+        assert.equal(projectionMode, 'none')
+        signal.throwIfAborted()
+        return {
+          events,
+          header: { id, createdAt: 0 },
+          inheritedEventCount: 0,
+          source: 'prepared',
+          [Symbol.dispose]() {
+            released++
+          },
+        }
+      },
     },
-  }, reviews)
+    reviews,
+  )
   try {
     const { facts } = await (await call(handler, 'overview')).json()
-    assert.deepEqual([facts.turns.length, facts.activeMs, facts.steps, facts.input, facts.output], [1, 500, 1, 22, 7])
-    const { text } = await (await call(handler, 'preview')).json()
+    assert.deepEqual(
+      [facts.turns.length, facts.activeMs, facts.steps, facts.input, facts.output],
+      [1, 500, 1, 22, 7],
+    )
+    const [{ evidence: text }] = await (await call(handler, 'summaries')).json()
     assert.match(text, /Done/)
     assert.doesNotMatch(text, /private-preset/)
     assert.equal(released, 2)
@@ -167,35 +177,17 @@ test('children skip ordinary forks, isolate missing children and release each le
   assert.equal(rows[0].facts.tools, 1)
 })
 
-test('only one session-bound preview can authorize an exact model call', async () => {
-  let sent = 0,
-    released = 0
-  const reviews = createReviews({
-    get: () => ({
-      listProviders: () => [{ id: 'p' }],
-      listModels: () => [{ id: 'm' }],
-      stream() {
-        sent++
-        throw new Error('private')
-      },
-    }),
-  })
-  const handler = route({ observeSession: async (id) => session(id, () => released++) }, reviews)
-  const preview = await (await call(handler, 'preview', { locale: 'zh' })).json()
-  assert.match(preview.text, /Own question/)
-  assert.doesNotMatch(preview.text, /inherited secret|hidden result|private reasoning|password|leak/)
-  assert.equal(released, 1)
-  assert.equal(sent, 0)
-  const fields = { id: preview.id, provider: 'p', model: 'm' }
-  assert.equal(
-    (await (await call(handler, 'run', { ...fields, sessionId: 'elsewhere' })).json()).error,
-    'PREVIEW_EXPIRED',
+test('summary endpoint excludes inherited dialogue and releases before dispatch', async () => {
+  let released = 0
+  const handler = route(
+    { observeSession: async (id) => session(id, () => released++) },
+    { schedule: (_, items) => items },
   )
-  assert.equal(sent, 0)
-  assert.deepEqual(await (await call(handler, 'run', fields)).json(), { error: 'REVIEW_FAILED' })
-  assert.equal((await (await call(handler, 'run', fields)).json()).error, 'PREVIEW_EXPIRED')
-  assert.equal(sent, 1)
-  reviews.dispose()
+  const [item] = await (await call(handler, 'summaries')).json()
+  assert.match(item.evidence, /Own question/)
+  assert.doesNotMatch(item.evidence, /inherited secret|hidden result|private reasoning|password|leak/)
+  assert.equal(released, 1)
+  assert.equal((await call(handler, 'run')).status, 400)
 })
 
 test('reject malformed or cross-origin simple posts and mask handler errors', async () => {
@@ -223,12 +215,12 @@ test('review HTTP failure response contains only known error categories', async 
     const handler = route(
       {},
       {
-        run() {
+        progress() {
           throw Object.assign(new Error('private data'), { code })
         },
       },
     )
-    const result = await call(handler, 'run', { id: 'preview', provider: 'p', model: 'm' })
+    const result = await call(handler, 'progress')
     assert.deepEqual(await result.json(), { error: code === 'unknown-private' ? 'UNAVAILABLE' : code })
   }
 })

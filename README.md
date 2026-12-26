@@ -1,45 +1,44 @@
 # SessionReport · 会话报告
 
-A DSH conversation tab for one session, not a leaderboard. Local observations, tool evidence and optional model judgments are kept separate. There is no overall grade.
+**为隔离的 DSH Runtime Cell 设计。强烈不建议在宿主机直接运行的 DSH 中启用。** 命令、工具参数、完整路径、查询参数、报错和结果摘录不做脱敏，可能包含凭据和私人数据。请在上层落实隔离和访问控制。报告接口只供 DSH owner 使用。摘要默认开启，会额外调用模型并可能计费。
 
-在已有消息的会话顶部打开 **Report**，查看当前会话。切换轮次或步骤，选择一根柱形查看当时的生成构成、用量或工具调用。红色数字表示时间区间内记录到的失败事件，并非错误率。左右键移动选择，Home / End 跳到首尾。快照在打开和会话运行状态变化时更新；长任务中可点“刷新”。
+**Designed for isolated DSH Runtime Cells. Strongly discouraged on a directly hosted DSH instance.** Owner-visible command, argument, URL, error and result excerpts are unredacted. Turn summaries are enabled by default and can incur model charges.
 
-插件界面默认跟随 DSH。在 **插件 → 会话报告 → 报告界面语言** 选择「跟随 DSH」「简体中文」或「English」。选择自动保存，同一 DSH 配置下的会话和浏览器共享设置，不再读取旧版浏览器偏好。回顾生成语言独立选择，切换界面不会重新发送请求或改写历史。
+在插件 → 发现中添加 `git+https://github.com/masszhou/dsh-plugin-index.git`，刷新后安装或更新「会话报告」。按提示重启，在有消息的会话顶部选择 **Report**。空间不足时在更多菜单中查找。无需 Context 插件或独立服务。
 
 ## 五个视图
 
-- **概览**：整个会话的用量、跨度、轮内耗时、压缩、产出及构成。短会话优先按步骤显示。选择柱形只更改该柱的说明，不会改变会话汇总。
-- **失败事件**：区分工具错误、命令异常退出、模型错误、轮次失败。显示时间、轮次、工具和错误类别，不复制完整错误输出。另列重复探索。
-- **联网与记忆**：查看可识别的搜索、记忆读取、HTTP(S) 域名和脱敏路径。按域名或路径筛选。没有后台抓包或主动探测网站。
-- **子 Agent**：按委派关系单列子会话的消耗、失败和网络记录。普通分支和继承的执行记录不计入子会话。无法读取的子会话单独提示。
-- **历次回顾**：选择 DSH 中的供应商、模型和回顾语言，点击“预览发送内容”。检查摘录后再点击“确认发送”。生成期间可以在插件分区间切换。每次回顾用新的快照，不喂入之前的评论，不回写聊天。按保存时间倒序展示。
+- **概览**保留按轮次或步骤切换的堆叠柱状图、用量、耗时、压缩和产出。悬停或聚焦问号查看六类输入的定义。选柱查看对应时点，左右键移动，Home / End 跳到首尾。下方构成卡片固定显示最近一次请求。
+- **失败事件**将命令或工具参数与对应的返回配对，显示异常退出码、工具错误、模型或轮次报错。优先提取 stderr、关键错误行或工具提供的原因。后台任务能匹配到启动记录时展示原命令。同一次故障可能产生多个事件，取消不算失败。参数相同的受支持探查另列为重复组。
+- **联网与记忆**按调用查看检索词、请求目标、状态、HTTP 状态码、重定向目标、来源及结果摘录。搜索来源最多列前 8 条。支持按工具、请求或结果筛选。Shell 输出对应整条命令，不能证明某个 URL 访问成功。仅提及的链接可隐藏。常见 gh api 相对路径按默认 GitHub API 域名推断。间接访问、动态脚本、其他域名和未知 MCP 名称可能漏报或误判。插件不抓包，不主动访问日志里的网址。
+- **子 Agent**按委派关系单列子会话的消耗、失败和联网记录。普通分支与继承的工作量不计入子会话。
+- **逐轮摘要**按最新在前显示每轮的需求、动作、结果与未解决事项。摘要是模型对有限摘录的归纳，关键事实请对照日志。旧版回顾可展开只读查看。
 
-## 读数边界
+## 输入构成与用量
 
-| 指标 | 统计口径 |
+每步取最后一个记录到模型消息或尝试的请求，按轮取该轮最后一个这样的请求。按日志重建消息替换，继承的上下文可能仍在输入里。六项相加作为构成百分比的分母，排除历史助手正文和推理。无记录显示横线。约每 4 个 UTF-16 单元估算 1 Token，另计封装开销。图像按日志中的内容表示估算，模型分词、适配器转换与日志外的投影可能造成差异。
+
+| 成分 | 计算范围 |
 | --- | --- |
-| Token 消耗 | 累加有完整用量的模型消息和压缩摘要。DSH 将未缓存输入、缓存读、缓存写分开记录。总量是三项输入加输出，不另加推理。查看用量覆盖数，缺报不代表没有消耗。不是货币账单。 |
-| 生成构成 | 回答、工具参数、推理分别除以三者可观测总和。回答含过程说明，工具参数不含工具返回。优先采用上报推理量，否则估算可见的推理块长度。文本约每 4 个 UTF-16 单元折算 1 Token 并计封装开销；不同语言误差不同。缺少推理时不展示合并产出比例。比例不是有效产出率。 |
-| 系统提示词 | 最近一次模型消息之前，按日志中的消息替换重建输入。系统消息估算量 / 全部输入估算量（含工具定义）。图像只含元数据。不是历史各请求累加。 |
-| 时间 | 从首轮开始至末轮结束为跨度；各轮起止累计为轮内耗时，含工具和轮内等待，不含轮间空闲。不是 CPU 时间。独立手动压缩可能不落入任何一轮。 |
-| 产出 | 独立回复是有可见文本、无工具调用、未中断的模型消息。交付文件按 `deliverables/presented` 的路径去重。提交依赖成对的前台 Git 命令和成功回执，按哈希去重，可能漏掉静默或后台提交。不扫描工作区。正式目标采用 DSH 的完成标记；用户是否满意须另行评估。 |
-| 失败、重复 | 一次底层故障可能同时导致模型和轮次失败。用户取消不算失败。参数相同的受支持读取、搜索、抓取、记忆及简单探查命令出现至少两次即成一组，次数含首次，展示首次位置。重复不等于浪费。 |
-| 联网与记忆 | 搜索、记忆检索按识别到的调用计数，含失败。网址来源包括已知工具、结果元数据和命令字面量。区分工具成功、失败、仅请求及仅提及。去掉凭据、查询、片段，对动态路径做保守遮盖。重定向可能有两条记录。动态脚本、间接访问、中间跳转及非标准 MCP 名称可能漏报。不是完整安全审计。 |
+| System prompt | 当前生效的系统消息 |
+| Tool schemas | 请求头中的工具名、说明、参数结构 |
+| User messages | 用户直接发出的消息 |
+| Injected context | 开发者消息、运行环境、压缩摘要等其他注入内容 |
+| Skill injections | 技能目录、技能指令、成功加载的技能正文 |
+| Tool calls & results | 已重放的工具名、参数和工具返回，技能正文仅计入技能注入 |
 
-## 数据与模型
+用量累计有完整上报的模型消息和压缩摘要。输入含未缓存输入、缓存读和缓存写，输出只算一次，不叠加推理。总量不等于六项估算之和。轮内耗时含工具和等待，跨度另含轮间间隔。提交按前台 Git 成功回执去重，交付文件按路径去重。正式目标采用 DSH 的完成标记。
 
-事实视图按需通过 DSH 的 owner 专用接口读取会话日志。插件不复制原始日志，不注册可代替用户确认外发的 Agent 工具。模型目录来自已配置的 DSH 供应商。预览草稿保留在内存，十分钟内只能使用一次，最多保留 32 份。
+## 自动摘要与归档
 
-回顾消息包含数字摘要、开头及近期的部分用户发言和近期助手可见文本，每条最多 320 个字符。不会直接附上原始思维链、工具输出、系统提示词、子会话正文或历史评论。常见凭据会被过滤，但**脱敏不能保证覆盖所有私人信息**。预览如有敏感内容，请取消。确认后会将预览发送给所选模型，可能产生供应商费用。
+在 **插件 → 会话报告 → 逐轮摘要模型** 中选择跟随每轮工作模型（默认）、固定已配置的 DSH 模型，或关闭并仅读取归档。界面语言可单独设置。两项设置对当前配置中的会话生效。升级前请留意以下变化。
 
-回顾会按所选模型支持的推理强度准备独立请求。优先使用已配置的有效推理档位；缺少有效档位时，从模型声明的 low、medium、high 中依次选择。没有这些档位时沿用适配器默认值。生成限时 120 秒，插件不自动重试。失败时只展示错误类别，不显示可能包含私密数据的原始供应商报错。
+- 启用后每个新轮次结束即在后台排队，包括由该 DSH 实例运行的子会话。默认取该轮最后记录的供应商和模型，沿用未变更的请求配置。识别不到时显示失败，不静默换用其他供应商。
+- 打开逐轮摘要页会自动补齐当前会话缺失的已结束轮次。**长会话可能触发多次计费调用**。按轮串行生成，不再逐次预览确认。摘要语言跟随本轮对话。不会写回聊天。
+- 每次独立请求只附本轮用户文字、助手可见回复的首尾摘录（分别约 3000、5000 个字符）、前 60 个工具名和结束状态。不附系统提示词、原始推理块、工具输出、继承对话或旧回顾。可见对话本身可能包含敏感内容。固定其他模型会改变接收摘录的供应商。
+- 在 DSH 进程的 `$DSH_PROFILE_DIR/data/dsh-session-lifecycle/summaries.sqlite` 中保存会话和轮次指纹、供应商、模型、保存时间与摘要或失败类别。未设置配置目录时用 `$DSH_HOME` 或 `~/.dsh`。同目录的 `reviews/` 保留旧回顾。归档未加密，独立于聊天，删除会话不会自动清理。备份时请一并保留该目录。
+- 同一实例内并发打开会合并生成任务。刷新、重启、切换模型或语言均复用已保存结果。超时上限 120 秒，已保存的失败需手动重试。发送前先写入请求标记，进程中断导致结果未知时须手动重试。
 
-回顾涵盖上下文效用、近期进展、目标一致性、重复探索、历史干扰、交接和新增知识，单列目标数和可能的误判。提示词要求每项一句、无依据时说明证据不足。长会话只抽样，并不代表模型逐条读过完整历史。模型回顾是主观判断，与事实分开展示。
+## 验证
 
-为兼容旧版历史，保留原本机持久化位置：`$DSH_PROFILE_DIR/data/dsh-session-lifecycle/reviews/<会话 ID 的 SHA-256>/`。无配置目录时使用 `DSH_HOME` 或 `~/.dsh` 作为根目录。每份结果独立写入，含生成时间、模型、统计快照和评论，不保存预览原文。未加密，独立于聊天记录，不随会话删除自动清除。
-
-## Installation and verification
-
-For updates, add `git+https://github.com/masszhou/dsh-plugin-index.git` in **Plugins → Discover** and install **Session report** (`dsh-session-report`). Refresh the index for new versions. The release points to an exact commit on `main`; installing a local link instead is for development only. When switching from the former local plugin, remove the old link first. Keep its review data directory intact. No build, separate server or Context plugin is needed. DSH installs the schema dependency. Open **Report** in a non-empty conversation. Use the view overflow menu when space is limited. Choose **Plugins → Session report → Report language** to set the interface language across this profile. The tab always reads **Report**.
-
-Version 0.1.4 adds DSH Web 0.3.0-rc.4 support alongside the existing 0.2.3-alpha.2 range. Use Node 24 for development. Run `npm ci --ignore-scripts`, then `node --check client.js && node --check index.js && node --test` for syntax and offline tests. Tests use synthetic sessions and model responses without contacting a provider. For manual verification, compare a long task with a short session, inspect a known failed command and a URL with a query, then check the preview and cancel. Only run a real review with an approved provider and inspected content.
+支持范围见 package.json。使用 Node 24 或 26 执行 `npm ci --ignore-scripts`、`node --test`、`npm pack --ignore-scripts`。自动化测试使用合成日志和模拟模型，无需真实凭据。使用独立 DSH Web 配置验证界面和重启持久性，避免将真实会话发送给测试模型。

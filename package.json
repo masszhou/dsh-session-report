@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-report",
-  "version": "0.1.4",
-  "description": "Explore one DSH session's timeline, evidence and independent model retrospectives.",
+  "version": "0.2.0",
+  "description": "DSH Runtime Cell session diagnostics, input composition and archived turn summaries.",
   "private": true,
   "type": "module",
   "license": "MIT",

@@ -79,41 +79,69 @@ const messages = new Set([
   'tool/result',
 ])
 
-// Rebuild the input to the last assistant message. A fork inherits a surface,
-// not its parent's usage. Replacements span surface positions, not seq ranges.
-function latestInput(events, total, before) {
+// Keep a rolling estimate before each model response. Only count the six
+// requested input components. Prior assistant prose and reasoning are excluded.
+function inputSurface() {
   const surface = []
-  let tools
-  for (let i = 0; i < before; i++) {
-    const event = events[i]
-    if (event.type === 'request/header') tools = event.data.header?.tools
-    if (!messages.has(event.type)) continue
-    const op = event.surfaceOp
-    if (op?.op === 'replace') {
-      const start = surface.findIndex((node) => node.seq === op.startSeq)
-      const end = surface.findIndex((node) => node.seq === op.endSeq)
-      if (start < 0 || end < start) return
-      surface.splice(start, end - start + 1, event)
-    } else {
-      surface.push(event)
-    }
-  }
-  if (!surface.length) return
-  total.context = list(tools).length ? units(JSON.stringify(tools)) + 4 : 0
-  for (const event of surface) {
+  const skillCalls = new Set()
+  const sums = { prompt: 0, schemas: 0, human: 0, injected: 0, skills: 0, calls: 0 }
+  let valid = true
+  function measure(event) {
     const message = event.type === 'user/message' ? event.data : event.data.message
     const blocks = list(message?.content)
+    const source = message?.source?.kind
+    let key = 'injected'
+    let size = 0
     if (event.type === 'system/message') {
+      key = 'prompt'
       const body = blocks
         .map((block) => text(block?.text).trim())
         .filter(Boolean)
         .join('\n\n')
-      const size = body ? units(body) + 4 : 0
-      add(total, 'system', size)
-      total.context += size
-    } else if (blocks.length) {
-      total.context += blocks.reduce((sum, block) => sum + blockSize(block), 4)
+      size = body ? units(body) + 4 : 0
+    } else if (event.type === 'assistant/message') {
+      key = 'calls'
+      for (const block of blocks) {
+        if (block?.type !== 'tool-call') continue
+        if (block.name === 'skill' && block.id) skillCalls.add(block.id)
+        size += blockSize(block)
+      }
+    } else {
+      if (event.type === 'tool/result') {
+        const id = message?.source?.callId ?? message?.toolCallId
+        key = skillCalls.has(id) && !message?.isError ? 'skills' : 'calls'
+      } else if (source === 'skill-invocation' || source === 'skill-catalog') key = 'skills'
+      else if (event.type === 'user/message' && source === 'user') key = 'human'
+      if (blocks.length) size = blocks.reduce((sum, block) => sum + blockSize(block), 4)
     }
+    return { seq: event.seq, key, size }
+  }
+  return {
+    snapshot() {
+      return valid && (surface.length || sums.schemas) ? { ...sums } : null
+    },
+    append(event) {
+      if (!valid) return
+      if (event.type === 'request/header') {
+        const tools = list(event.data.header?.tools)
+        sums.schemas = tools.length ? units(JSON.stringify(tools)) + 4 : 0
+      }
+      if (event.type === 'tool/call' && event.data.name === 'skill' && event.data.callId)
+        skillCalls.add(event.data.callId)
+      if (!messages.has(event.type)) return
+      const node = measure(event)
+      const op = event.surfaceOp
+      if (op?.op === 'replace') {
+        const start = surface.findIndex((x) => x.seq === op.startSeq)
+        const end = surface.findIndex((x) => x.seq === op.endSeq)
+        if (start < 0 || end < start) {
+          valid = false
+          return
+        }
+        for (const prev of surface.splice(start, end - start + 1, node)) sums[prev.key] -= prev.size
+      } else surface.push(node)
+      sums[node.key] += node.size
+    },
   }
 }
 
@@ -145,7 +173,9 @@ function recordCommit(hashes, result) {
     )
   )
     return
-  for (const match of body.matchAll(/^\[(?:\S+|detached HEAD)(?: \(root-commit\))? ([a-f0-9]{4,64})\](?: |$)/gm)) {
+  for (const match of body.matchAll(
+    /^\[(?:\S+|detached HEAD)(?: \(root-commit\))? ([a-f0-9]{4,64})\](?: |$)/gm,
+  )) {
     hashes.add(match[1])
   }
 }
@@ -177,7 +207,8 @@ export function fold(events, now = Date.now()) {
     step.activeMs = step.end - step.start
     step = undefined
   }
-  let lastResponse = -1
+  const surface = inputSurface()
+  for (let i = 0; i <= boundary; i++) surface.append(events[i])
   function close(at) {
     if (!turn) return
     closeStep(at)
@@ -190,6 +221,15 @@ export function fold(events, now = Date.now()) {
   }
   for (let i = boundary + 1; i < events.length; i++) {
     const { type, data, time, surfaceOp } = events[i]
+    if ((type === 'assistant/message' || type === 'assistant/attempt') && surfaceOp?.op !== 'replace') {
+      const mix = surface.snapshot()
+      total.contextMix = mix
+      total.system = mix?.prompt ?? null
+      total.context = mix ? Object.values(mix).reduce((a, b) => a + b, 0) : null
+      if (turn) turn.contextMix = mix
+      if (step) step.contextMix = mix
+    }
+    surface.append(events[i])
     switch (type) {
       case 'turn/start':
         if (turn) close(events[i - 1].time)
@@ -213,8 +253,8 @@ export function fold(events, now = Date.now()) {
         if (turn) close(events[i - 1].time)
         break
       case 'assistant/message':
+        if (surfaceOp?.op === 'replace') break
         total.steps++
-        lastResponse = i
         recordUsage(total, turn, data.usage, false, step)
         recordGeneration(total, turn, data, step)
         break
@@ -248,7 +288,6 @@ export function fold(events, now = Date.now()) {
     }
   }
   if (turn) close(Math.max(now, events.at(-1).time))
-  if (lastResponse >= 0) latestInput(events, total, lastResponse)
   total.commits = hashes.size
   total.artifacts = paths.size
   return total

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session report",
-    "description": "Open Report beside Statistics for a turn timeline, usage, outputs, failures and network evidence. Preview selected excerpts before sending them to a model for a private, locally saved retrospective. Tool logs are not a network monitor."
+    "description": "Report for isolated DSH Runtime Cells. Shows unredacted command and network excerpts. Automatically sends turn excerpts to the working model and stores summaries locally. Charges may apply. Strongly discouraged on a direct host."
   }
 }

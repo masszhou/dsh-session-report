@@ -5,15 +5,23 @@ window.__ModuleLoader__.load({
     const { createElement: h, useState, useEffect, useRef } = React
     const ns = 'dsh-session-report'
     const labels = {
-      stored: ['Retrospective saved locally.', '回顾已保存在本机。'],
-      language: ['Review language', '回顾语言'],
       title: ['SessionReport', 'SessionReport'],
       tab: ['Report', 'Report'],
       interfaceLanguage: ['Report language', '报告界面语言'],
       auto: ['Follow DSH', '跟随 DSH'],
       scope: [
-        'Applies to all sessions in this profile. Review output language is selected separately.',
-        '适用于当前配置下的所有会话。回顾生成语言可单独选择。',
+        'Runtime Cell only. Each completed turn sends dialogue excerpts to the selected model and may incur charges. Opening summaries fills missing turns. Saved results are reused.',
+        '仅建议在 Runtime Cell 中使用。每轮结束将对话摘录发送至所选模型，可能计费。打开摘要页会补齐历史缺项，已有结果直接复用。',
+      ],
+      summaryModel: ['Turn summary model', '逐轮摘要模型'],
+      follow: ['Follow each turn’s model', '跟随每轮工作模型'],
+      off: ['Off · read archive only', '关闭 · 仅读取归档'],
+      pending: ['Summarizing…', '正在生成摘要…'],
+      retry: ['Retry this turn', '重试本轮'],
+      legacy: ['Earlier retrospectives', '旧版回顾'],
+      archiveNote: [
+        'Completed turns · saved locally, newest first. Model settings are in Plugins → Session report.',
+        '仅列已结束轮次，按时间倒序在本机归档。模型在插件 → 会话报告中设置。',
       ],
       saving: ['Saving…', '正在保存…'],
       saved: ['Saved', '已保存'],
@@ -23,34 +31,15 @@ window.__ModuleLoader__.load({
       failures: ['Failure events', '失败事件'],
       web: ['Network & memory', '联网与记忆'],
       agents: ['Subagents', '子 Agent'],
-      reviews: ['Retrospectives', '历次回顾'],
+      reviews: ['Turn summaries', '逐轮摘要'],
       update: ['Refresh', '刷新'],
       loading: ['Reading session…', '正在读取会话…'],
       fresh: ['Snapshot', '快照'],
-      newReview: ['New retrospective', '新建回顾'],
-      preview: ['Preview message', '预览发送内容'],
-      cancel: ['Cancel', '取消'],
-      model: ['Select a model', '选择模型'],
-      send: ['Confirm & send', '确认发送'],
-      sending: ['Generating…', '正在生成…'],
-      noModel: ['No models available. Check model settings.', '没有可用模型，请检查模型设置。'],
-      noReviews: [
-        'No retrospectives yet. Each one uses its own snapshot, not previous conclusions.',
-        '暂无回顾。每次使用独立快照，不引用上次结论。',
-      ],
-      privacy: [
-        'Only the preview below goes to the selected model. Check for sensitive data. Provider charges may apply. Results stay in this profile.',
-        '仅将以下预览发给所选模型。请检查敏感内容，供应商可能收费。结果保存在当前配置中。',
-      ],
-      summary: [
-        'Review the goals, recent progress, mistakes and what the next session should know. No call is made until you confirm.',
-        '回顾目标、近期进展、误判和交接要点。确认前不会调用模型。',
-      ],
-      PREVIEW_EXPIRED: ['Preview expired or already used. Preview again.', '预览过期或已使用，请重新预览。'],
+      noReviews: ['No earlier retrospectives.', '暂无旧版回顾。'],
       MODEL_UNAVAILABLE: ['Model unavailable. Choose another model.', '模型不可用，请重新选择。'],
       REVIEW_UNKNOWN: [
-        'Result unknown. Refresh history before sending another request.',
-        '生成结果未知，请先刷新回顾记录，确认未保存后再发送。',
+        'Previous request interrupted. Check provider usage before retrying.',
+        '上次请求中断，重试前请核对供应商用量。',
       ],
       REVIEW_FAILED: [
         'Generation did not finish. Check the provider or try another model.',
@@ -78,16 +67,13 @@ window.__ModuleLoader__.load({
         '暂时无法访问供应商，请检查网络后重试。',
       ],
       REVIEW_TRUNCATED: [
-        'Output limit reached before the review finished. Try another model.',
-        '回顾尚未完成就达到了输出上限，请换用其他模型。',
+        'Summary exceeded the output limit. Try another model.',
+        '摘要达到了输出上限，请换用其他模型。',
       ],
-      INVALID_REVIEW: [
-        'The reply did not match the review format. Nothing was saved.',
-        '回复格式不符，未保存本次回顾。',
-      ],
+      INVALID_REVIEW: ['The model returned an empty summary.', '模型没有返回有效摘要。'],
       STORAGE_FAILED: [
-        'Could not read or save local reviews. Check storage permissions.',
-        '无法读写本地回顾，请检查存储权限。',
+        'Could not read or save the local archive. Check storage permissions.',
+        '无法读写本地归档，请检查存储权限。',
       ],
       UNAVAILABLE: ['Could not load data. Refresh to retry.', '无法读取数据，请刷新重试。'],
       goals: ['Goals identified', '识别的目标'],
@@ -112,11 +98,43 @@ window.__ModuleLoader__.load({
       output: ['Output', '输出'],
       cache: ['Cache read', '缓存读取'],
       system: ['System prompt · latest input', '系统提示词 · 最近输入'],
-      mixed: ['Generated tokens · estimated', '生成构成 · 估算'],
-      answer: ['Visible text', '可见回答'],
-      args: ['Tool arguments', '工具参数'],
-      reasoning: ['Reasoning', '推理'],
-      productive: ['Text + arguments', '回答 + 参数'],
+      mixed: ['Latest input mix · estimated tokens', '最近输入构成 · 估算 Token'],
+      prompt: ['System prompt', '系统提示词'],
+      schemas: ['Tool schemas', '工具定义'],
+      human: ['User messages', '用户消息'],
+      injected: ['Injected context', '注入上下文'],
+      skills: ['Skill injections', '技能注入'],
+      calls: ['Tool calls & results', '工具调用与返回'],
+      definitions: ['Token component definitions', 'Token 成分定义'],
+      promptDef: ['System messages active for the request.', '该请求生效的系统消息。'],
+      schemasDef: [
+        'Names, descriptions and parameter schemas in the request header.',
+        '请求头中的工具名、描述与参数结构。',
+      ],
+      humanDef: ['Messages submitted by the user.', '用户直接发出的消息。'],
+      injectedDef: [
+        'Developer messages, runtime context, compaction summaries and other automatic inputs.',
+        '开发者消息、运行环境、压缩摘要等自动注入内容。',
+      ],
+      skillsDef: [
+        'Skill catalog, invocations and successful skill loads.',
+        '技能目录、技能指令和成功加载的技能正文。',
+      ],
+      callsDef: [
+        'Replayed tool names, arguments and results, excluding skill content.',
+        '输入中重放的工具名、参数和返回，技能正文单列。',
+      ],
+      request: ['Request', '请求'],
+      unknown: ['No confirmed result', '未确认结果'],
+      shellOutput: ['Command output', '整条命令的输出'],
+      truncated: ['Truncated by tool', '工具已截断'],
+      returned: ['Command returned', '命令已返回'],
+      running: ['In progress', '运行中'],
+      response: ['Result', '结果'],
+      reason: ['Error', '核心报错'],
+      sources: ['Sources', '来源'],
+      command: ['Command / arguments', '命令 / 参数'],
+      hideMentions: ['Hide mentions', '隐藏仅提及'],
       compactions: ['Compactions', '压缩次数'],
       delivered: ['Outputs', '产出记录'],
       commits: ['Commit receipts', '提交回执'],
@@ -125,7 +143,7 @@ window.__ModuleLoader__.load({
       completed: ['Goals marked complete', '标记完成的目标'],
       trend: ['Across turns', '各轮变化'],
       total: ['Usage', '用量'],
-      generator: ['Generation', '生成构成'],
+      generator: ['Input mix', '输入构成'],
       noTurn: ['No turns recorded yet.', '尚无轮次记录。'],
       blurb: [
         'Elapsed span includes gaps. Time in turns includes waiting, not idle gaps between turns. Token totals include reported cache and compaction usage.',
@@ -138,29 +156,29 @@ window.__ModuleLoader__.load({
       coverage: ['Messages with usage', '有用量记录的模型消息'],
       compactionCost: ['Compaction tokens', '压缩 Token'],
       limits: [
-        'Shares are based on observed generation, not task success. Missing reasoning may be unreported. System share is estimated, not cumulative.',
-        '占比基于可观测的生成内容，不代表任务达成率。模型可能未报告推理。系统占比是单次输入估算，不是累计消耗。',
+        'Each bar uses the last recorded request of that step or turn. Shares cover these six inputs only. Prior assistant prose and reasoning are excluded. Estimates use roughly four UTF-16 units per token plus framing.',
+        '每根柱取该步或该轮最后一次有记录的模型请求。占比仅以六类输入为分母，不含历史助手正文和推理。约每 4 个 UTF-16 单元估算 1 Token，另计封装开销。',
       ],
       deliveryNote: [
         'Only recorded evidence counts. File paths are deduplicated. Goal status is not user acceptance.',
         '只计日志中的证据。交付文件按路径去重。目标状态不等于用户验收。',
       ],
       networkNote: [
-        'Tool evidence, not packet capture. Mentions and shell requests do not prove access. Credentials, queries and fragments are omitted; paths may still contain sensitive data.',
-        '来自工具记录，不是抓包。提及和命令请求不证明访问成功。已去掉凭据、查询和片段，路径仍可能含敏感信息。',
+        'Tool evidence only. A shell result describes the entire command. Mentions do not establish access. Excerpts may contain sensitive data.',
+        '来自工具日志。Shell 结果对应整条命令，提及链接不能证明访问。摘录可能含敏感数据。',
       ],
       repeatNote: [
         'Repeated exploratory calls with matching parameters. A repeat may be necessary. Model errors and turn failures can overlap.',
         '相同参数的重复探索不一定多余。模型错误和轮次失败可能来自同一事件。',
       ],
       failureNote: [
-        'Only recorded failures are counted. Use a retrospective to examine possible errors of judgment.',
-        '只统计有记录的失败。可用模型回顾分析可能的误判。',
+        'Recorded events only. Commands and errors are excerpted and may contain sensitive data.',
+        '只统计已记录的失败。命令和报错为原文摘录，可能含敏感数据。',
       ],
       searches: ['Search calls', '搜索调用'],
       memory: ['Memory lookups', '记忆检索'],
       sites: ['Domains requested', '请求域名'],
-      network: ['Network evidence', '联网证据'],
+      network: ['Network & memory', '联网与记忆'],
       requested: ['Requested', '请求'],
       succeeded: ['Success', '成功'],
       failed: ['Failed', '失败'],
@@ -179,16 +197,24 @@ window.__ModuleLoader__.load({
       depth: ['Depth', '层级'],
       events: ['Events', '事件'],
       method: ['How to read these numbers', '统计口径'],
-      filter: ['Filter by domain or path', '按域名或路径筛选'],
+      filter: ['Filter requests, results or tools', '筛选请求、结果或工具'],
       snapshots: ['Saved locally · newest first', '本机保存 · 最新在前'],
       live: ['Running', '运行中'],
       byTurn: ['Select a bar for details', '选择柱形查看明细'],
     }
     const dicts = Object.fromEntries(
-      ['en', 'zh'].map((lang, i) => [lang, Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, v[i]]))]),
+      ['en', 'zh'].map((lang, i) => [
+        lang,
+        Object.fromEntries(Object.entries(labels).map(([k, v]) => [k, v[i]])),
+      ]),
     )
     const css = `
     .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--amber:var(--dsw-alias-state-warn-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
+    .slc{--purple:#9666d8;--teal:#079b9a;--indigo:#6477c9}
+    .slc .helpRow{position:relative}.slc .help{border-radius:50%;width:20px;height:20px;padding:0;cursor:help;color:var(--blue)}
+    .slc .tip{position:fixed;inset:auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:var(--ink);box-shadow:0 6px 26px #0003;font-size:12px;line-height:1.55;font-weight:400}
+    .slc .tip:popover-open{display:grid;gap:7px}
+    .slc .excerpt{border-left:2px solid var(--line);padding-left:9px;margin-top:5px;white-space:pre-wrap}.slc .excerpt code{display:block}
     .slc *{box-sizing:border-box;min-width:0}.slc main{max-width:1120px;margin:auto;padding:20px 24px calc(var(--dsh-composer-height,152px) + 32px)}
     .slc h2,.slc h3,.slc p{margin:0}.slc h2{font-size:19px;letter-spacing:-.03em}.slc h3{font-size:14px;font-weight:600}.slc small,.slc p{font-size:12px;color:var(--muted)}
     .slc .flex,.slc .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.slc .row{justify-content:space-between}.slc .stack{display:grid;gap:14px}.slc .space{margin-top:14px}
@@ -237,7 +263,7 @@ window.__ModuleLoader__.load({
         body: JSON.stringify({ sessionId, action, ...fields }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data?.error || (action === 'run' ? 'REVIEW_UNKNOWN' : 'UNAVAILABLE'))
+      if (!res.ok) throw new Error(data?.error || 'UNAVAILABLE')
       return data
     }
     function apply(ctx) {
@@ -265,15 +291,32 @@ window.__ModuleLoader__.load({
       function LanguageSettings({ view }) {
         const state = React.useSyncExternalStore(subscribe, settingsSnapshot)
         const [feedback, setFeedback] = useState('')
+        const [catalog, setCatalog] = useState([])
+        const model = state.value?.summaryModel ?? 'follow'
+        useEffect(() => {
+          if (view === 'summary') return
+          const controller = new AbortController()
+          request(undefined, 'models', {}, controller.signal).then(setCatalog, () => {})
+          return () => controller.abort()
+        }, [view])
+        const choices = { follow: translate('follow'), off: translate('off') }
+        for (const { provider, model } of catalog)
+          choices[JSON.stringify([provider, model])] = provider + ' / ' + model
+        if (!Object.hasOwn(choices, model)) choices[model] = model
         const current = preference()
         const options = { auto: translate('auto'), zh: '简体中文', en: 'English' }
-        if (view === 'summary') return options[current]
-        async function save(event) {
+        if (view === 'summary') return options[current] + ' · ' + choices[model]
+        async function save(event, key = 'uiLanguage') {
           const next = event.target.value
           setFeedback('saving')
           try {
-            const accepted = await form.set('uiLanguage', next)
-            setFeedback(accepted && preference() === next ? 'saved' : 'rejected')
+            const accepted = await form.set(key, next)
+            setFeedback(
+              accepted &&
+                (key === 'uiLanguage' ? preference() : form.getSnapshot().value?.summaryModel) === next
+                ? 'saved'
+                : 'rejected',
+            )
           } catch {
             setFeedback('rejected')
           }
@@ -319,6 +362,37 @@ window.__ModuleLoader__.load({
               ...Object.entries(options).map(([value, label]) => h('option', { key: value, value }, label)),
             ),
           ),
+          h(
+            'label',
+            {
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+              },
+            },
+            translate('summaryModel'),
+            h(
+              'select',
+              {
+                value: model,
+                onChange: (e) => save(e, 'summaryModel'),
+                disabled: state.status !== 'ready' || !state.writable || feedback === 'saving',
+                style: {
+                  font: 'inherit',
+                  color: 'var(--dsw-alias-label-primary)',
+                  background: 'var(--dsw-alias-bg-layer-1)',
+                  maxWidth: '100%',
+                  padding: '6px 10px',
+                  border: '1px solid var(--dsw-alias-border-l2)',
+                  borderRadius: 8,
+                },
+              },
+              ...Object.entries(choices).map(([value, label]) => h('option', { key: value, value }, label)),
+            ),
+          ),
           h('small', { style: { color: 'var(--dsw-alias-label-secondary)' } }, translate('scope')),
           status && h('small', { role: status === 'rejected' ? 'alert' : 'status' }, translate(status)),
         )
@@ -331,10 +405,66 @@ window.__ModuleLoader__.load({
       const dot = (key, tint) =>
         h('span', { key }, h('i', { className: 'dot', style: { background: color(tint) } }), t(key))
       const mix = [
-        ['answer', 'blue'],
-        ['args', 'green'],
-        ['reasoning', 'amber'],
+        ['prompt', 'blue'],
+        ['schemas', 'purple'],
+        ['human', 'green'],
+        ['injected', 'amber'],
+        ['skills', 'teal'],
+        ['calls', 'indigo'],
       ]
+      function Help() {
+        const id = React.useId()
+        const tip = useRef(null)
+        const timer = useRef(null)
+        useEffect(() => () => clearTimeout(timer.current), [])
+        function show(event) {
+          clearTimeout(timer.current)
+          const box = tip.current
+          const anchor = event.currentTarget.getBoundingClientRect()
+          box.showPopover()
+          const { width, height } = box.getBoundingClientRect()
+          box.style.left = Math.max(12, Math.min(innerWidth - width - 12, anchor.right - width)) + 'px'
+          box.style.top =
+            Math.max(
+              12,
+              anchor.bottom + height + 18 < innerHeight ? anchor.bottom + 6 : anchor.top - height - 6,
+            ) + 'px'
+        }
+        const hide = () => {
+          clearTimeout(timer.current)
+          timer.current = setTimeout(() => tip.current?.hidePopover(), 140)
+        }
+        return h(
+          React.Fragment,
+          null,
+          button('?', show, {
+            className: 'help',
+            'aria-label': t('definitions'),
+            'aria-describedby': id,
+            onMouseEnter: show,
+            onMouseLeave: hide,
+            onFocus: show,
+            onBlur: hide,
+            onKeyDown: (e) => {
+              if (e.key === 'Escape') tip.current.hidePopover()
+            },
+          }),
+          h(
+            'div',
+            {
+              ref: tip,
+              popover: 'auto',
+              className: 'tip box',
+              role: 'tooltip',
+              id,
+              onMouseEnter: () => clearTimeout(timer.current),
+              onMouseLeave: hide,
+            },
+            ...mix.map(([k, c]) => h('div', { key: k }, h('strong', null, dot(k, c)), ' · ', t(k + 'Def'))),
+            note(t('limits')),
+          ),
+        )
+      }
       const section = (key, ...content) => div('box stack', heading(t(key)), ...content)
       const stats = (f, keys) => div('metrics', ...keys.map((k) => metric(t(k), f[k])))
       const turnLabel = (n) => `${t('turn')} ${n}`
@@ -360,8 +490,11 @@ window.__ModuleLoader__.load({
                   ['output', 'green'],
                 ]
               : [['tools', 'green']]
+        const value = (x, k) => (mode === 'generator' ? x.contextMix?.[k] : x[k])
         function navigate(event, index) {
-          const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: turns.length - 1 }[event.key]
+          const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: turns.length - 1 }[
+            event.key
+          ]
           if (to == null) return
           event.preventDefault()
           if (!turns[to]) return
@@ -372,7 +505,8 @@ window.__ModuleLoader__.load({
         let i = 0
         for (const x of a.failures) {
           while (stepView && i + 1 < turns.length && turns[i + 1].start <= x.time) i++
-          if (stepView && (turns[i].turn !== x.turn || x.time < turns[i].start || x.time > turns[i].end)) continue
+          if (stepView && (turns[i].turn !== x.turn || x.time < turns[i].start || x.time > turns[i].end))
+            continue
           const key = stepView ? turns[i].n : x.turn
           counts.set(key, (counts.get(key) ?? 0) + 1)
         }
@@ -380,14 +514,14 @@ window.__ModuleLoader__.load({
           (max, x) =>
             Math.max(
               max,
-              groups.reduce((s, [k]) => s + (x[k] ?? 0), 0),
+              groups.reduce((s, [k]) => s + (value(x, k) ?? 0), 0),
             ),
           1,
         )
         const caption = (x) =>
           [
             stepView ? `${turnLabel(x.turn)} · ${t('step')} ${x.step}` : turnLabel(x.n),
-            ...groups.map(([k]) => `${t(k)} ${fmt(x[k])}`),
+            ...groups.map(([k]) => `${t(k)} ${fmt(value(x, k))}`),
             `${t('failures')} ${counts.get(x.n) ?? 0}`,
             duration(x.activeMs),
           ].join(' · ')
@@ -417,7 +551,16 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          div('row', div('flex', ...groups.map(([k, c]) => dot(k, c)), dot('failures', 'red')), note(t('byTurn'))),
+          div(
+            'row helpRow',
+            div(
+              'flex',
+              ...groups.map(([k, c]) => dot(k, c)),
+              dot('failures', 'red'),
+              mode === 'generator' && h(Help),
+            ),
+            note(t('byTurn')),
+          ),
           h(
             'div',
             { className: 'chart', ref: scroller },
@@ -426,7 +569,10 @@ window.__ModuleLoader__.load({
                 [
                   counts.has(x.n) && h('em', { key: 'error' }, counts.get(x.n)),
                   ...groups.map(([k, c]) =>
-                    h('i', { key: k, style: { height: `${((x[k] ?? 0) / peak) * 77}%`, background: color(c) } }),
+                    h('i', {
+                      key: k,
+                      style: { height: `${((value(x, k) ?? 0) / peak) * 77}%`, background: color(c) },
+                    }),
                   ),
                   h('small', { key: 'n' }, x.n),
                 ],
@@ -452,7 +598,8 @@ window.__ModuleLoader__.load({
       }
       function Overview({ data }) {
         const { facts: f, evidence: a } = data
-        const total = mix.reduce((s, [k]) => s + (f[k] ?? 0), 0)
+        const total = f.context
+        const parts = f.contextMix ?? {}
         const span = f.start ? duration(f.end - f.start) : '—'
         return div(
           'stack',
@@ -468,16 +615,20 @@ window.__ModuleLoader__.load({
           h(Timeline, { f, a }),
           div(
             'duo',
-            section(
-              'mixed',
+            div(
+              'box stack',
+              div('flex helpRow', heading(t('mixed')), h(Help)),
               div(
                 'mix',
                 ...mix.map(([k, c]) =>
-                  h('i', { key: k, style: { background: color(c), width: total ? pct(f[k] ?? 0, total) : '0%' } }),
+                  h('i', {
+                    key: k,
+                    style: { background: color(c), width: total ? pct(parts[k] ?? 0, total) : '0%' },
+                  }),
                 ),
               ),
-              ...mix.map(([k, c]) => row(dot(k, c), `${fmt(f[k])} · ${pct(f[k], total)}`)),
-              row(t('productive'), f.reasoning == null ? '—' : pct((f.answer ?? 0) + (f.args ?? 0), total)),
+              ...mix.map(([k, c]) => row(dot(k, c), `${fmt(parts[k])} · ${pct(parts[k], total)}`)),
+              row(t('generator'), fmt(total)),
             ),
             section(
               'total',
@@ -534,6 +685,8 @@ window.__ModuleLoader__.load({
             )
           : note(t('none'))
       }
+      const excerpt = (label, text) =>
+        text && div('excerpt', h('small', null, t(label)), h('code', null, text))
       function Failures({ a }) {
         const names = { tool: 'tool', shell: 'shell', model: 'modelError', turn: 'turnError' }
         return div(
@@ -549,7 +702,15 @@ window.__ModuleLoader__.load({
             note(t('failureNote')),
             h(Records, {
               rows: a.failures,
-              render: (x) => div('', h('strong', { className: 'bad' }, t(names[x.kind])), ' · ', x.detail),
+              render: (x) =>
+                div(
+                  '',
+                  h('strong', { className: 'bad' }, t(names[x.kind])),
+                  ' · ',
+                  x.detail,
+                  excerpt('command', x.request),
+                  excerpt('reason', x.reason),
+                ),
             }),
           ),
           section(
@@ -561,8 +722,16 @@ window.__ModuleLoader__.load({
       }
       function Network({ a }) {
         const [filter, set] = useState('')
-        const actual = a.network.filter((r) => r.status !== 'mentioned')
-        const rows = a.network.filter((r) => (r.site + r.path).toLowerCase().includes(filter.trim().toLowerCase()))
+        const [hide, setHide] = useState(() => a.network.some((x) => x.status !== 'mentioned'))
+        const actual = a.network.filter((r) => r.status !== 'mentioned' && r.site)
+        const rows = a.network.filter(
+          (r) =>
+            (!hide || r.status !== 'mentioned') &&
+            [r.site, r.path, r.request, r.tool, r.result, r.http, r.destination, ...(r.sources ?? [])]
+              .join(' ')
+              .toLowerCase()
+              .includes(filter.trim().toLowerCase()),
+        )
         return section(
           'network',
           div(
@@ -576,11 +745,18 @@ window.__ModuleLoader__.load({
             'row',
             h('input', {
               type: 'search',
+              style: { flex: '1 1 200px' },
               placeholder: t('filter'),
               'aria-label': t('filter'),
               value: filter,
               onChange: (e) => set(e.target.value),
             }),
+            h(
+              'label',
+              { className: 'flex' },
+              h('input', { type: 'checkbox', checked: hide, onChange: (e) => setHide(e.target.checked) }),
+              t('hideMentions') + ' · ' + a.network.filter((r) => r.status === 'mentioned').length,
+            ),
             note(`${t('events')} ${rows.length}`),
           ),
           h(Records, {
@@ -593,8 +769,27 @@ window.__ModuleLoader__.load({
                   { className: x.status === 'failed' ? 'bad' : x.status === 'succeeded' ? 'ok' : '' },
                   t(x.status),
                 ),
-                ' · ',
-                h('bdi', null, h('strong', null, x.site), x.path),
+                x.http && ' · HTTP ' + x.http,
+                x.outcome && ' · ' + (['returned', 'running'].includes(x.outcome) ? t(x.outcome) : x.outcome),
+                x.site &&
+                  h(
+                    'bdi',
+                    null,
+                    ' · ',
+                    h('strong', null, x.site),
+                    x.path,
+                    x.destination && ' → ' + x.destination,
+                  ),
+                excerpt(x.kind === 'shell' ? 'command' : 'request', x.request),
+                excerpt(x.kind === 'shell' ? 'shellOutput' : 'response', x.result),
+                x.truncated && note(t('truncated')),
+                x.sources?.length > 0 &&
+                  h(
+                    'details',
+                    null,
+                    h('summary', null, t('sources') + ' · ' + x.sources.length + ' / ' + x.count),
+                    ...x.sources.map((v, i) => h('p', { key: i }, v)),
+                  ),
               ),
           }),
         )
@@ -695,123 +890,112 @@ window.__ModuleLoader__.load({
               ),
             )
       }
-      function Reviews({ sessionId, revision, locale }) {
-        const [saved, bump] = useState(0)
-        const [language, setLanguage] = useState(locale)
-        const [success, showSuccess] = useState(false)
-        const history = useData(sessionId, 'history', `${revision}:${saved}`)
-        const models = useData(sessionId, 'models', revision)
-        const [choice, choose] = useState('')
-        const [preview, setPreview] = useState(null)
-        const [busy, setBusy] = useState('')
-        const [error, setError] = useState(null)
-        const lock = useRef(false)
-        const selected = models.value?.find((m) => JSON.stringify([m.provider, m.model]) === choice)
-        async function act(action) {
-          if (lock.current || !selected) return
-          lock.current = true
-          showSuccess(false)
-          setBusy(action)
-          setError(null)
-          try {
-            if (action === 'preview') setPreview(await request(sessionId, 'preview', { locale: language }))
-            else {
-              await request(sessionId, 'run', {
-                id: preview.id,
-                provider: selected.provider,
-                model: selected.model,
-              })
-              bump((n) => n + 1)
-              showSuccess(true)
+      function Summaries({ sessionId, revision }) {
+        const [state, set] = useState({})
+        const [attempt, retry] = useState(0)
+        const retryId = useRef()
+        const history = useData(sessionId, 'history', 0)
+        useEffect(() => {
+          const controller = new AbortController()
+          const { signal } = controller
+          let timer
+          async function load() {
+            try {
+              const id = retryId.current
+              retryId.current = undefined
+              const data = await request(sessionId, 'summaries', { id }, signal)
+              if (signal.aborted) return
+              set(data)
+              async function poll() {
+                try {
+                  const { records, pending } = await request(sessionId, 'progress', {}, signal)
+                  if (signal.aborted) return
+                  const index = new Map(records.map((x) => [x.id, x]))
+                  const active = new Set(pending)
+                  const rows = data.rows.map((x) => ({ ...x, ...index.get(x.id), pending: active.has(x.id) }))
+                  set({ ...data, rows })
+                  if (rows.some((x) => x.pending)) timer = setTimeout(poll, 2000)
+                } catch (e) {
+                  if (!signal.aborted) set({ error: e.message })
+                }
+              }
+              if (data.rows.some((x) => x.pending)) timer = setTimeout(poll, 1200)
+            } catch (e) {
+              if (!signal.aborted) set({ error: e.message })
             }
-          } catch (e) {
-            setError(
-              Object.hasOwn(labels, e?.message) ? e.message : action === 'run' ? 'REVIEW_UNKNOWN' : 'UNAVAILABLE',
-            )
-          } finally {
-            if (action === 'run') setPreview(null)
-            lock.current = false
-            setBusy('')
           }
-        }
+          load()
+          return () => {
+            controller.abort()
+            clearTimeout(timer)
+          }
+        }, [sessionId, revision, attempt])
         return div(
           'stack',
           section(
-            'newReview',
-            note(t('summary')),
-            read(models, (list) =>
-              !list.length
-                ? note(t('noModel'))
-                : div(
-                    'flex',
-                    h(
-                      'select',
-                      {
-                        'aria-label': t('model'),
-                        value: selected ? choice : '',
-                        disabled: !!busy,
-                        onChange: (e) => {
-                          choose(e.target.value)
-                          setPreview(null)
-                          setError(null)
-                        },
-                      },
-                      h('option', { value: '' }, t('model')),
-                      ...list.map(({ provider, model }) => {
-                        const key = JSON.stringify([provider, model])
-                        return h('option', { key, value: key }, `${provider} / ${model}`)
-                      }),
+            'reviews',
+            note(t('archiveNote')),
+            state.disabled && note(t('off')),
+            state.error
+              ? warn(state.error)
+              : !state.rows
+                ? note(t('loading'))
+                : !state.rows.length
+                  ? note(t('noTurn'))
+                  : div(
+                      'history stack',
+                      ...state.rows
+                        .slice()
+                        .reverse()
+                        .map((x) =>
+                          h(
+                            'article',
+                            { key: x.id, className: 'line' },
+                            div(
+                              'row',
+                              h('strong', null, turnLabel(x.turn)),
+                              h('small', null, date(x.time), x.model && ' · ' + x.provider + ' / ' + x.model),
+                            ),
+                            x.pending
+                              ? note(t('pending'))
+                              : x.summary
+                                ? div('excerpt', x.summary)
+                                : x.error
+                                  ? div(
+                                      'flex',
+                                      warn(x.error),
+                                      !state.disabled &&
+                                        button(t('retry'), () => {
+                                          retryId.current = x.id
+                                          retry((n) => n + 1)
+                                        }),
+                                    )
+                                  : note(t(state.disabled ? 'off' : 'STORAGE_FAILED')),
+                          ),
+                        ),
                     ),
-                    h(
-                      'select',
-                      {
-                        'aria-label': t('language'),
-                        value: language,
-                        disabled: !!busy,
-                        onChange: (e) => {
-                          setLanguage(e.target.value)
-                          setPreview(null)
-                        },
-                      },
-                      h('option', { value: 'zh' }, '简体中文'),
-                      h('option', { value: 'en' }, 'English'),
-                    ),
-                    !preview &&
-                      button(t('preview'), () => act('preview'), {
-                        className: 'cta',
-                        disabled: !selected || !!busy,
-                      }),
-                  ),
-            ),
-            preview &&
-              div(
-                'stack',
-                note(t('privacy')),
-                h('pre', { tabIndex: 0 }, preview.text),
-                div(
-                  'flex',
-                  button(t('send'), () => act('run'), { className: 'cta', disabled: !!busy || !selected }),
-                  button(t('cancel'), () => setPreview(null), { disabled: !!busy }),
-                ),
-              ),
-            success && h('p', { className: 'ok', role: 'status' }, t('stored')),
-            busy && h('p', { role: 'status' }, t(busy === 'run' ? 'sending' : 'loading')),
-            error && warn(error),
           ),
-          read(history, (items) => h(History, { items })),
+          read(history, (items) =>
+            items.length
+              ? h(
+                  'details',
+                  { className: 'box' },
+                  h('summary', null, t('legacy') + ' · ' + items.length),
+                  h(History, { items }),
+                )
+              : null,
+          ),
         )
       }
       function Page({ sessionId, useSession }) {
         const running = useSession((s) => s.running)
         const [page, go] = useState('overview')
-        const [reviewOpened, setReviewOpened] = useState(false)
         const [revision, refresh] = useState(0)
         const main = useData(sessionId, 'overview', `${revision}:${running}`)
         const agents = useData(sessionId, page === 'agents' ? 'children' : null, revision)
         const scroll = useRef(null)
         const locale = React.useSyncExternalStore(subscribe, language)
         const select = (k) => {
-          if (k === 'reviews') setReviewOpened(true)
           go(k)
           if (scroll.current) scroll.current.scrollTop = 0
         }
@@ -834,7 +1018,6 @@ window.__ModuleLoader__.load({
               div(
                 'flex',
                 button(t('update'), () => refresh((x) => x + 1), { disabled: main.loading }),
-                page !== 'reviews' && button(t('newReview'), () => select('reviews'), { className: 'cta' }),
               ),
             ),
             h(
@@ -847,9 +1030,8 @@ window.__ModuleLoader__.load({
                 }),
               ),
             ),
-            reviewOpened && h('div', { hidden: page !== 'reviews' }, h(Reviews, { sessionId, revision, locale })),
             page === 'reviews'
-              ? null
+              ? h(Summaries, { sessionId, revision: `${revision}:${running}` })
               : page === 'agents'
                 ? read(agents, (list) => h(Children, { list }))
                 : read(main, (data) => {

@@ -19,11 +19,18 @@ const knownErrors = new Set([
   'NETWORK_ERROR',
   'AUTHENTICATION_ERROR',
 ])
-const ignoredErrors = new Set(['ABORTED', 'ABORTED_BEFORE_DISPATCH', 'TOOL_NOT_STARTED', 'TOOL_OUTCOME_UNKNOWN'])
+const ignoredErrors = new Set([
+  'ABORTED',
+  'ABORTED_BEFORE_DISPATCH',
+  'TOOL_NOT_STARTED',
+  'TOOL_OUTCOME_UNKNOWN',
+])
 
 function classify(name) {
   const [, server = '', method = name] = /^mcp__(.*?)__(.+)$/.exec(name) ?? []
-  const memory = /(?:^|_)(?:memory|memories|mem0|narratingself|memora|memgraph)(?:_|$)/.test(`${server}_${method}`)
+  const memory = /(?:^|_)(?:memory|memories|mem0|narratingself|memora|memgraph)(?:_|$)/.test(
+    `${server}_${method}`,
+  )
   if (
     memory &&
     /(?:^|_)(?:search|find|query|recall|retrieve|recallable|read|get|open|lookup|browse|list|fetch|ask)(?:_|$)/.test(
@@ -53,35 +60,53 @@ function argumentsOf(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return { ...value }
 }
 
-// Keep only known static route components. Opaque identifiers, encoded segments,
-// personal names, tokens and everything following a dynamic segment stay local.
-const staticRoute =
-  /^(?:v\d{1,2}|api|docs?|guide|help|reference|manual|index\.html|README\.md|about|en|zh|public|static|assets|images|search|repos|issues|pulls?|releases|commits|blob|raw|main|tree|src|wiki|packages|downloads?)$/
+// Owner-only Runtime Cell diagnostics. Keep excerpts bounded, including multiline errors.
+function clip(value, limit = 500) {
+  if (typeof value !== 'string') return ''
+  const clean = value.replace(/\x1b\[[0-9;]*m/g, '').trim()
+  return clean.length <= limit ? clean : clean.slice(0, limit - 1) + '…'
+}
+
 function address(text) {
   if (typeof text !== 'string' || !/^https?:\/\//i.test(text)) return
-  let url
   try {
-    url = new URL(text)
+    const url = new URL(text)
+    return { site: url.host, path: clip(url.pathname + url.search + url.hash, 700) }
   } catch {
     return
   }
-  const site = url.hostname.replace(/\.$/, '')
-  if (!/^(?:[a-z0-9._-]{1,253}|\[[a-f0-9:]+\])$/.test(site)) return
-  const labels = site
-    .split('.')
-    .map((label) =>
-      /^(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|akia|eyj)|[a-z0-9_-]{40}/i.test(label) ? '[redacted]' : label,
-    )
-  const path = []
-  for (const part of url.pathname.split('/')) {
-    if (!part) continue
-    if (!staticRoute.test(part) || path.length >= 6) {
-      path.push('[redacted]')
-      break
-    }
-    path.push(part)
+}
+
+function describe(args, kind, raw) {
+  if (!args) return clip(raw)
+  if (kind === 'shell') return clip(args.command, 900)
+  if (kind === 'fetch') return clip([args.method, args.url].filter(Boolean).join(' '))
+  if (kind === 'search' || kind === 'memory') {
+    const query = args.queries ?? args.query ?? args.q ?? args.text
+    if (typeof query === 'string') return clip(query)
+    if (Array.isArray(query)) return clip(query.join(' · '))
   }
-  return { site: labels.join('.'), path: `/${path.join('/')}` }
+  return clip(JSON.stringify(args))
+}
+
+function diagnostic(body) {
+  const lines = body
+    .split('[stderr]')
+    .at(-1)
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(
+      (x) =>
+        x &&
+        !/^\[(?:exit code:|status:|killed by signal:|timed out after|output truncated;|still running after)/.test(
+          x,
+        ) &&
+        x !== '(no output)',
+    )
+  const key = lines.findLast((x) =>
+    /fatal:|error\b|exception\b|denied|not found|failed|no such|失败|错误|拒绝/i.test(x),
+  )
+  return clip(key || lines.slice(-2).join('\n'))
 }
 
 // This is evidence from literal shell arguments, not a network monitor. In
@@ -98,10 +123,19 @@ function shellLinks(command, add) {
     }
     const arg = word.replace(/^['"]|['"]$/g, '')
     if (!verb) verb = arg.split('/').at(-1).toLowerCase()
-    else if (verb === 'git') verb += ` ${arg}`
+    else if (verb === 'git' || verb === 'gh') verb += ` ${arg}`
     const request =
       /^(?:curl|wget|git (?:clone|ls-remote|fetch|pull|push)|invoke-webrequest|invoke-restmethod)$/.test(verb)
-    const option = /^(?:-H|--header|-e|--referer|-d|--data\S*|-o|--output|-x|--proxy|-u|--user)$/.test(previous)
+    const option = /^(?:-H|--header|-e|--referer|-d|--data\S*|-o|--output|-x|--proxy|-u|--user)$/.test(
+      previous,
+    )
+    if (
+      verb === 'gh api' &&
+      !option &&
+      !previous.startsWith('-') &&
+      /^(?:\/)?(?:repos|orgs|users|search|issues|graphql)(?:\/|\?|$)/.test(arg)
+    )
+      add('https://api.github.com/' + arg.replace(/^\//, ''), 'requested')
     for (const [url] of arg.matchAll(/https?:\/\/[^\s'"`<>\\]+/gi)) {
       add(url, request && !option && (arg === url || arg === `--url=${url}`) ? 'requested' : 'mentioned')
     }
@@ -143,7 +177,8 @@ function shellFailure(content, isJob) {
 }
 
 function failureCode(error, fallback) {
-  if (Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599) return `HTTP ${error.status}`
+  if (Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599)
+    return `HTTP ${error.status}`
   return knownErrors.has(error?.code) ? error.code : fallback
 }
 
@@ -151,6 +186,7 @@ export function audit(events) {
   const result = { failures: [], network: [], searches: 0, memory: 0, repeats: [] }
   const pending = new Map(),
     groups = new Map(),
+    jobs = new Map(),
     failedJobs = new Set()
   const first = events.findLastIndex((e) => e?.type === 'session/end-seed' && e.data?.inherited === true) + 1
   let turn = 0
@@ -160,15 +196,30 @@ export function audit(events) {
     const { type, data } = event
     if (type === 'turn/start') turn = data.turn
     const when = { time: event.time, turn: data.turn ?? turn }
-    const fail = (kind, tool, detail) => result.failures.push({ ...when, tool, kind, detail })
+    const fail = (kind, tool, detail, request, reason) =>
+      result.failures.push({ ...when, tool, kind, detail, request, reason })
     if (type === 'assistant/attempt') {
       const finish =
         Array.isArray(data.stream) &&
         data.stream.findLast((item) => item?.type === 'chunk' && item.chunk?.type === 'finish')?.chunk.reason
-      if (finish?.kind === 'error') fail('model', 'model', failureCode(finish.failure, 'MODEL_ERROR'))
+      if (finish?.kind === 'error')
+        fail(
+          'model',
+          'model',
+          failureCode(finish.failure, 'MODEL_ERROR'),
+          undefined,
+          clip(finish.failure?.message),
+        )
     } else if (type === 'turn/end') {
       const reason = data.reason
-      if (reason?.kind === 'error') fail('turn', 'turn', failureCode(reason.error, 'ERROR'))
+      if (reason?.kind === 'error')
+        fail(
+          'turn',
+          'turn',
+          failureCode(reason.error, 'ERROR'),
+          undefined,
+          clip(reason.error?.message ?? reason.error),
+        )
       if (['blocked', 'max-tokens', 'interrupted'].includes(reason?.kind)) fail('turn', 'turn', reason.kind)
       pending.clear()
     } else if (type === 'tool/call' || type === 'tool/ptc-dispatch-start') {
@@ -178,26 +229,30 @@ export function audit(events) {
       const kind = classify(tool.toLowerCase().replaceAll('-', '_'))
       if (kind === 'search') result.searches++
       if (kind === 'memory') result.memory++
-      const args = kind && argumentsOf(data.arguments)
-      const call = { ...when, tool, kind }
+      const args = argumentsOf(data.arguments)
+      const call = { ...when, tool, kind, request: describe(args, kind, data.arguments), rows: [] }
       pending.set(id, call)
-      if (!args) continue
-      if (kind === 'job') {
-        if (typeof args.job_id === 'string') call.job = args.job_id
-        continue
+      const track = (target = {}) => {
+        const row = { ...when, tool, kind, request: call.request, status: 'requested', ...target }
+        result.network.push(row)
+        call.rows.push(row)
       }
-      if (kind === 'fetch') {
-        const target = address(args.url)
-        if (target) {
-          call.request = { ...when, tool, ...target, status: 'requested' }
-          result.network.push(call.request)
+      if (kind === 'search' || kind === 'memory') track()
+      if (kind === 'fetch') track(address(args?.url))
+      if (!args || !kind) continue
+      if (kind === 'job') {
+        if (typeof args.job_id === 'string') {
+          call.job = args.job_id
+          const origin = jobs.get(call.job)
+          if (origin) Object.assign(call, origin)
         }
+        continue
       }
       if (kind === 'shell') {
         if (typeof args.command !== 'string') continue
         shellLinks(args.command, (url, status) => {
           const target = address(url)
-          if (target) result.network.push({ ...when, tool, ...target, status })
+          if (target) track({ ...target, status })
         })
         if (
           !/^\s*(?:(?:ls|pwd|rg|grep|find|cat|head|tail|curl|wget|wc|stat|du|tree)|git\s+(?:status|log|show|diff|ls-files|ls-remote))(?:\s|$)/.test(
@@ -223,28 +278,65 @@ export function audit(events) {
       const call = pending.get(id)
       if (!call) continue
       pending.delete(id)
-      if (ignoredErrors.has(data.error?.code)) continue
-      const { tool, kind, request } = call
-      const http = kind === 'fetch' && data.meta?.statusCode
+      if (ignoredErrors.has(data.error?.code)) {
+        for (const row of call.rows) if (row.status !== 'mentioned') row.status = 'unknown'
+        continue
+      }
+      const { tool, kind, request, rows } = call
+      const http =
+        kind === 'fetch' && Number.isInteger(data.meta?.statusCode) ? data.meta.statusCode : undefined
       const failed = msg?.isError === true || !!data.error || http >= 400
-      if (failed) fail('tool', tool, failureCode(data.error ?? { status: http }, 'TOOL_ERROR'))
-      else if (kind === 'shell' || (call.job && !failedJobs.has(call.job))) {
-        const detail = shellFailure(msg?.content, kind === 'job')
-        if (detail) {
+      if (!failed && !['shell', 'job', 'fetch', 'search', 'memory'].includes(kind)) continue
+      const body = (Array.isArray(msg?.content) ? msg.content : [])
+        .filter((x) => x?.type === 'text')
+        .map((x) => x.text)
+        .join('\n')
+      const background =
+        kind === 'shell' &&
+        /(?:^started background job |moved to background job )([^\s\]]+)\]?$/.exec(body)?.[1]
+      if (background) jobs.set(background, { request, rows })
+      let detail
+      if (failed) {
+        detail = failureCode(data.error ?? { status: http }, 'TOOL_ERROR')
+        fail(
+          'tool',
+          tool,
+          detail,
+          request,
+          clip(data.error?.reason ?? data.error?.message) || diagnostic(body),
+        )
+      } else if (kind === 'shell' || call.job) {
+        detail = shellFailure(msg?.content, kind === 'job')
+        if (detail && !failedJobs.has(call.job)) {
           if (call.job) failedJobs.add(call.job)
-          fail('shell', tool, detail)
+          fail('shell', tool, detail, request, diagnostic(body))
         }
       }
-      if (kind === 'fetch') {
-        const target = address(data.meta?.url)
-        const status = failed ? 'failed' : 'succeeded'
-        if (target && (target.site !== request?.site || target.path !== request?.path)) {
-          result.network.push({ ...when, tool, ...target, status })
-        } else if (request) request.status = status
-      } else if (kind === 'search' && Array.isArray(data.meta?.sources)) {
-        for (const source of data.meta.sources) {
-          const target = address(source?.url)
-          if (target) result.network.push({ ...when, tool, ...target, status: 'mentioned' })
+      for (const row of rows) {
+        if (kind === 'shell' || kind === 'job') {
+          // A whole pipeline's exit is not an HTTP receipt for every URL.
+          row.outcome = detail || (background || /\[status: running\]$/.test(body) ? 'running' : 'returned')
+          row.result = detail ? clip(data.error?.reason) || diagnostic(body) : clip(body, 320)
+          continue
+        }
+        row.status = failed ? 'failed' : 'succeeded'
+        row.http = http
+        const payload =
+          kind === 'fetch'
+            ? body.replace(/^Fetched [^\n]+ \(HTTP \d+\)\s+External web content follows[^\n]*\s+/, '')
+            : body
+        row.result = clip(data.error?.reason || data.meta?.answer || payload, 420)
+        row.truncated = data.meta?.truncated === true
+        if (kind === 'fetch') {
+          const final = address(data.meta?.url)
+          if (final && (final.site !== row.site || final.path !== row.path))
+            row.destination = final.site + final.path
+        }
+        if (kind === 'search' && Array.isArray(data.meta?.sources)) {
+          row.count = data.meta.sources.length
+          row.sources = data.meta.sources
+            .slice(0, 8)
+            .map((x) => clip([x?.title, x?.url, x?.snippet].filter(Boolean).join(' · '), 280))
         }
       }
     }

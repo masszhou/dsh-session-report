@@ -24,7 +24,10 @@ test('Discover pin, loader, package and tab share the report identity', () => {
   assert.match(client, /--blue:var\(--dsw-alias-link/)
   assert.doesNotMatch(client, /\.setLocale\(|localStorage|switchLanguage/)
   assert.match(client, /plugins\.bundle\.config/)
-  assert.match(client, /form\.set\('uiLanguage', next\)/)
+  assert.match(client, /form\.set\(key, next\)/)
+  assert.match(client, /summaryModel/)
+  assert.match(client, /onMouseEnter: show/)
+  assert.equal(Config({}).summaryModel.get(), 'follow')
   for (const language of ['zh', 'en']) {
     const { meta } = JSON.parse(read(`locale/${language}.json`))
     assert.ok(meta.title && meta.description.includes('Report'))
@@ -33,7 +36,8 @@ test('Discover pin, loader, package and tab share the report identity', () => {
 
 test('native profile config only accepts supported live language settings', () => {
   assert.equal(Config({}).uiLanguage.get(), 'auto')
-  for (const uiLanguage of ['auto', 'en', 'zh']) assert.equal(Config({ uiLanguage }).uiLanguage.get(), uiLanguage)
+  for (const uiLanguage of ['auto', 'en', 'zh'])
+    assert.equal(Config({ uiLanguage }).uiLanguage.get(), uiLanguage)
   assert.throws(() => Config({ uiLanguage: 'other' }))
   const { uid, refs } = Config.toJSON()
   assert.equal(refs[refs[uid].dict.uiLanguage].meta.volatile, true)
