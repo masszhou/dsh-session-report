@@ -25,15 +25,71 @@ function add(target, key, amount) {
   if (target && amount != null) target[key] = (target[key] ?? 0) + amount
 }
 
+// A step can have no usage (e.g. an aborted attempt), or several responses.
+// Aggregate ordinary model calls only. A compaction is not a step.
+function turnMonitor() {
+  const started = new Set()
+  const sampled = new Set()
+  const unknownReads = new Set()
+  let reads = 0
+  let first = null
+  let last = null
+  let prunes = 0
+  let failures = 0
+  const mark = (id) => {
+    if (id != null) started.add(id)
+  }
+  return {
+    observe(event, step) {
+      const { type, data } = event
+      if (type === 'compaction/prune') prunes++
+      if (type === 'compaction/end' && data.error) failures++
+      if (type === 'step/start' || type === 'assistant/attempt') mark(data.step)
+      if (type !== 'assistant/message' || event.surfaceOp?.op === 'replace') return
+      const id = step?.step ?? data.step ?? event.seq
+      mark(id)
+      const sample = usageCounts(data.usage)
+      if (!sample) return
+      const { input, output, read } = sample
+      sampled.add(id)
+      first ??= input
+      last = input
+      // Some providers omit zero cache counters. Require an exact total to infer zero.
+      if (read == null && data.usage.totalTokens !== input + output) unknownReads.add(id)
+      reads += read ?? 0
+    },
+    finish(status) {
+      const reported = sampled.size
+      return {
+        steps: started.size,
+        reported,
+        first,
+        last,
+        growth: first == null ? null : last - first,
+        perStep: reported && !unknownReads.size ? Math.round(reads / reported) : null,
+        prunes,
+        failures,
+        status,
+      }
+    },
+  }
+}
+
 // DSH's three input buckets are disjoint. Never add totalTokens or
 // reasoningTokens on top of them and outputTokens.
-function recordUsage(total, turn, usage, summary, step, stepNumber) {
+function usageCounts(usage) {
   const uncached = count(usage?.inputTokens)
   const read = count(usage?.cacheReadTokens)
   const write = count(usage?.cacheWriteTokens)
   const input = uncached == null ? null : uncached + (read ?? 0) + (write ?? 0)
   const output = count(usage?.outputTokens)
-  if (input == null || output == null) return
+  return input == null || output == null ? null : { input, output, uncached, read, write }
+}
+
+function recordUsage(total, turn, usage, summary, step, stepNumber) {
+  const sample = usageCounts(usage)
+  if (!sample) return
+  const { input, output, uncached, read, write } = sample
   for (const target of [total, turn, step]) {
     add(target, 'input', input)
     add(target, 'output', output)
@@ -48,6 +104,7 @@ function recordUsage(total, turn, usage, summary, step, stepNumber) {
   add(total, 'cacheWrite', write)
   if (summary) add(total, 'compactionTokens', input + output)
   else {
+    add(step, 'ordinaryInput', input)
     total.latestInput = input
     total.usageSamples++
   }
@@ -221,7 +278,7 @@ export function fold(events, now = Date.now()) {
   const pendingCommits = new Set()
   const hashes = new Set()
   const paths = new Set()
-  let turn, step
+  let turn, step, monitor
   function closeStep(at) {
     if (!step) return
     step.end = Math.max(step.start, at)
@@ -230,9 +287,12 @@ export function fold(events, now = Date.now()) {
   }
   const surface = inputSurface()
   for (let i = 0; i <= boundary; i++) surface.append(events[i])
-  function close(at) {
+  function close(at, status = 'open') {
     if (!turn) return
     closeStep(at)
+    turn.compactionsThrough = total.compactions
+    turn.monitor = monitor.finish(status)
+    monitor = undefined
     turn.end = Math.max(turn.start, at)
     turn.activeMs = turn.end - turn.start
     total.activeMs += turn.activeMs
@@ -253,9 +313,11 @@ export function fold(events, now = Date.now()) {
       if (step) step.contextMix = mix
     }
     surface.append(events[i])
+    monitor?.observe(events[i], step)
     switch (type) {
       case 'turn/start':
         if (turn) close(events[i - 1].time)
+        monitor = turnMonitor()
         turn = { ...counters(), n: data.turn, start: time }
         if (!total.turns.length) total.start = time
         total.turns.push(turn)
@@ -270,7 +332,7 @@ export function fold(events, now = Date.now()) {
         if (step?.step === data.step) closeStep(time)
         break
       case 'turn/end':
-        if (turn?.n === data.turn) close(time)
+        if (turn?.n === data.turn) close(time, data.reason?.kind === 'aborted' ? 'aborted' : 'ended')
         break
       case 'session/end-seed':
         if (turn) close(events[i - 1].time)

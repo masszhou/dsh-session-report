@@ -41,6 +41,64 @@ window.__ModuleLoader__.load({
       saved: ['Saved', '已保存'],
       readOnly: ['Settings are read-only.', '设置为只读。'],
       rejected: ['Not saved. Please try again.', '未保存，请重试。'],
+      monitor: ['Turns Monitor', '轮次监测'],
+      stepCount: ['Steps per turn', '每轮步数'],
+      first: ['Starting context', '起始上下文'],
+      growth: ['Context growth', '上下文净增长'],
+      perStep: ['Cache read / step', '每步缓存读取'],
+      last: ['Last input', '末次输入'],
+      reported: ['Steps with usage', '有用量的步骤'],
+      prune: ['Pruning events', '裁剪记录'],
+      compactFailed: ['Failed compactions', '压缩失败'],
+      abort: ['Aborted', '已中止'],
+      unfinished: ['Open', '未结束'],
+      incomplete: ['Partial data', '数据不完整'],
+      sinceStart: ['Compactions through this turn', '截至该轮已压缩'],
+      handoff: ['Handoff check', '交接参考'],
+      handoffNow: [
+        'Two compactions reached. Save outcomes, outstanding work and the next action before continuing in a new session.',
+        '已达到两次压缩。建议归档结论、未完成事项和下一步，交给新会话。',
+      ],
+      handoffFail: [
+        'Compaction failed. Check the error and prepare a handoff before another long task.',
+        '本轮压缩失败。先检查报错，下一段长任务前优先准备交接。',
+      ],
+      handoffNote: [
+        'If the next task can start from a short brief, this is a point to consider handing off.',
+        '如果下一项任务只需要一份简短交接说明就能开始，可以在这里交接。',
+      ],
+      keepSize: ['If input stays at', '假设每步输入保持在'],
+      moreSteps: ['More steps', '后续步数'],
+      projected: ['Projected input', '预计累计输入'],
+      observedInput: ['Recorded input after this turn', '此轮之后实际累计输入'],
+      replayScope: [
+        'Replay uses subsequent logged steps, including steps after compaction. Only steps with ordinary input usage contribute to the sum.',
+        '回看取后续已记录的步骤，可能跨越压缩。实际输入只加总有普通请求用量的步骤。',
+      ],
+      forecastNote: [
+        'Uses the last reported input. Excludes growth, output and future compaction. Not a cost estimate.',
+        '按本轮末次上报输入估算，未计后续增长、输出或压缩。此数值不代表费用。',
+      ],
+      monitorTip: [
+        'Select a column to compare all four metrics. Each row has its own scale.',
+        '选一列查看该轮的四项指标。每行单独缩放，横向比较。',
+      ],
+      monitorScope: [
+        'Steps include attempts. Starting context and growth use the first and last reported ordinary inputs, including cache. Growth is last minus first and can be negative after pruning. One sample gives zero observed change.',
+        '步数含未完成的尝试。起始上下文取首个有用量记录的普通请求输入，含缓存。净增长为末次减首次，裁剪后可为负，只有一次记录时为 0。',
+      ],
+      monitorCache: [
+        'Cache read per step divides ordinary cache reads by steps with usage. Summary calls are excluded. A dash means unavailable. A missing cache field counts as zero only if totals reconcile. Incomplete rows cover reported steps only.',
+        '每步缓存读取为普通请求缓存读取合计除以有用量的步数，排除压缩摘要。横线表示未知。缺少缓存字段时，仅在总量能对齐时按 0 计。数据不完整时只统计有记录的步骤。',
+      ],
+      monitorEvents: [
+        'Flags show pruning, failed compactions and successful summaries within a turn. A handoff is never automatic.',
+        '标记分别表示轮内的裁剪、压缩失败和成功生成摘要。交接提示不会自动结束会话。',
+      ],
+      allTurns: ['All turns', '全部轮次'],
+      maximum: ['Highest', '最高'],
+      previous: ['Previous turn', '上一轮'],
+      next: ['Next turn', '下一轮'],
       overview: ['Overview', '概览'],
       failures: ['Failure events', '失败事件'],
       web: ['Network & memory', '联网与记忆'],
@@ -243,6 +301,30 @@ window.__ModuleLoader__.load({
     const css = `
     .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
     .slc{--purple:#9666d8;--teal:#079b9a}
+    .slc .monitorScroll{overflow-x:auto;padding:3px 2px;scroll-padding-left:152px}
+    .slc .monitorGrid{display:flex;align-items:stretch;gap:2px;--lane:68px;--label:148px}
+    .slc .monitorLabels{position:sticky;left:0;z-index:2;flex:0 0 var(--label);background:var(--paper);box-shadow:1px 0 var(--line)}
+    .slc .monitorLabels>div,.slc .monitorCol>span{display:flex;flex-direction:column;height:var(--lane);justify-content:center;border-bottom:1px solid var(--line)}
+    .slc .monitorLabels b{font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.02em}
+    .slc .monitorLabels button{width:fit-content;padding:0;border:0;background:transparent;color:var(--blue);font-size:11px}
+    .slc .monitorGrid .monitorCol{padding:0;border:0;border-radius:4px;flex:1 0 18px;max-width:62px;background:transparent;overflow:visible}
+    .slc .monitorGrid .monitorCol:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--blue) 9%,transparent);outline:1px solid var(--blue)}
+    .slc .monitorCol>span{position:relative;align-items:center;background:linear-gradient(transparent 49%,var(--line) 50%,transparent 51%)}
+    .slc .monitorCol i{position:absolute;width:74%;border-radius:2px;opacity:.72}
+    .slc .monitorCol:is(:hover,[aria-pressed=true]) i{opacity:1}
+    .slc .monitorCol>span:after{content:'';position:absolute;left:0;right:0;bottom:var(--zero);border-top:1px solid var(--line)}
+    .slc .monitorCol small,.slc .monitorLabels>small{display:block;font-size:11px;line-height:23px;white-space:nowrap;letter-spacing:-.02em}
+    .slc .monitorCol[aria-pressed=true] small{color:var(--blue);font-weight:650}
+    .slc .monitorGrid .monitorCol.compacted{border-left:2px dashed var(--green)}
+    .slc .monitorEvents{gap:6px}.slc .monitorEvents button{font-size:12px;padding:3px 7px}
+    .slc .monitorStats{display:flex;gap:10px 24px;flex-wrap:wrap}.slc .monitorStats b{display:block;font-size:15px}
+    .slc .checkPoint{background:color-mix(in srgb,var(--blue) 4%,var(--paper));gap:8px}
+    .slc .checkPoint strong{color:var(--blue)}
+    .slc .monitorTable{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right}
+    .slc .monitorTable td,.slc .monitorTable th{padding:6px 10px;border-bottom:1px solid var(--line)}
+    .slc .monitorTable th:first-child,.slc .monitorTable td:first-child{text-align:left}
+    .slc .monitorTable button{padding:2px 6px;min-width:45px}
+    @container(max-width:680px){.slc .monitorGrid{--label:105px;--lane:76px}.slc .monitorLabels small{font-size:11px}.slc .monitorLabels b{font-size:16px}.slc .monitorGrid .monitorCol{flex-basis:24px}.slc .monitorScroll{scroll-padding-left:108px}}
     .slc .helpRow{position:relative}.slc .helpRow>p{margin-inline-start:auto}.slc .help{border-radius:50%;width:20px;height:20px;padding:0;cursor:help;color:var(--blue)}
     .slc .tip{position:fixed;inset:auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:var(--ink);box-shadow:0 6px 26px #0003;font-size:12px;line-height:1.55;font-weight:400}
     .slc .tip:popover-open{display:grid;gap:7px}
@@ -719,6 +801,190 @@ window.__ModuleLoader__.load({
             h('strong', null, caption(focus, turns.indexOf(focus))),
             note(`${date(focus.start)} · ${t('compactions')} ${focus.compactions}`),
           ),
+        )
+      }
+      function TurnsMonitor({ f }) {
+        const [chosen, chooseTurn] = useState(null)
+        const [horizon, setHorizon] = useState(30)
+        const plot = useRef(null)
+        const turns = f.turns.filter((x) => x.monitor)
+        const current = turns.find((x) => x.n === chosen) ?? turns.at(-1)
+        const index = turns.indexOf(current)
+        useEffect(() => {
+          if (!plot.current) return
+          if (chosen == null) plot.current.scrollLeft = plot.current.scrollWidth
+          else plot.current.children[index + 1]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }, [index, chosen, turns.length])
+        if (!current) return note(t('noTurn'))
+        const m = current.monitor
+        const definitions = [
+          ['stepCount', 'steps', inputColors.human],
+          ['first', 'first', inputColors.assistant],
+          ['growth', 'growth', inputColors.calls],
+          ['perStep', 'perStep', inputColors.schemas],
+        ]
+        const lanes = definitions.map(([label, key, tint]) => {
+          let min = 0
+          let max = 0
+          let best = null
+          for (const x of turns) {
+            const n = x.monitor[key]
+            if (n == null) continue
+            min = Math.min(min, n)
+            max = Math.max(max, n)
+            if (!best || n > best.monitor[key]) best = x
+          }
+          const scale = 84 / (max - min || 1)
+          return { label, key, tint, best, scale, zero: 7 - min * scale }
+        })
+        const display = (key, n) => key === 'growth' && n != null ? signed(n) : fmt(n)
+        const events = (x) => [
+          x.monitor.prunes && t('prune') + ' ×' + x.monitor.prunes,
+          x.monitor.failures && t('compactFailed') + ' ×' + x.monitor.failures,
+          x.compactions && t('compactions') + ' ×' + x.compactions,
+        ].filter(Boolean)
+        function select(index) {
+          const target = turns[index]
+          if (!target) return
+          chooseTurn(target.n)
+          plot.current.children[index + 1].focus()
+        }
+        function onKey(e, i) {
+          const target = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: turns.length - 1 }[e.key]
+          if (target == null) return
+          e.preventDefault()
+          select(target)
+        }
+        const incomplete = (x) => x.monitor.reported !== x.monitor.steps
+        function column(x, i) {
+          const desc = [
+            turnLabel(x.n),
+            ...lanes.map(({ label, key }) => t(label) + ' ' + display(key, x.monitor[key])),
+            ...events(x),
+            incomplete(x) && t('incomplete'),
+          ].filter(Boolean).join(' · ')
+          return button(
+            [
+              ...lanes.map(({ key, zero, scale, tint }) => {
+                const value = x.monitor[key]
+                return h(
+                  'span',
+                  { key, style: { '--zero': zero + '%' } },
+                  value == null ? h('small', null, '—') : h('i', {
+                    style: {
+                      background: value < 0 ? color('teal') : tint,
+                      bottom: (zero + Math.min(value, 0) * scale) + '%',
+                      height: (Math.abs(value) * scale) + '%',
+                      minHeight: value === 0 ? 0 : 2,
+                    },
+                  }),
+                )
+              }),
+              h('small', { key: 'id' }, x.n),
+            ],
+            () => chooseTurn(x.n),
+            {
+              key: x.n,
+              className: 'monitorCol' + (x.compactions ? ' compacted' : ''),
+              tabIndex: i === index ? 0 : -1,
+              onKeyDown: (e) => onKey(e, i),
+              'aria-label': desc,
+              title: desc,
+              'aria-pressed': i === index,
+            },
+          )
+        }
+        const compactions = current.compactionsThrough
+        const guidance = compactions >= 2 ? 'handoffNow' : m.failures ? 'handoffFail' : 'handoffNote'
+        // Compare the projection with subsequent steps, never with the summary request itself.
+        const future = []
+        for (const step of f.timeline) {
+          if (step.turn <= current.n) continue
+          future.push(step)
+          if (future.length === horizon) break
+        }
+        const observed = future.filter((s) => s.ordinaryInput != null)
+        const marked = turns.filter((x) => events(x).length)
+        return div(
+          'stack',
+          div(
+            'box stack',
+            div(
+              'row',
+              div('flex', heading(t('monitor')), h('strong', null, 'T' + current.n),
+                m.status !== 'ended' && h('small', null, t(m.status === 'aborted' ? 'abort' : 'unfinished')),
+                incomplete(current) && h('small', { className: 'bad' }, t('incomplete'))),
+              div('flex', button('←', () => select(index - 1), { disabled: index === 0, 'aria-label': t('previous') }),
+                button('→', () => select(index + 1), { disabled: index === turns.length - 1, 'aria-label': t('next') }),
+                button(t('latest'), () => chooseTurn(null), { disabled: chosen == null })),
+            ),
+            note(t('monitorTip')),
+            div(
+              'monitorScroll',
+              h(
+                'div',
+                { className: 'monitorGrid', ref: plot },
+                div(
+                  'monitorLabels',
+                  ...lanes.map(({ label, key, tint, best }) =>
+                    h('div', { key },
+                      h('small', null, dot(label, tint)),
+                      h('b', null, display(key, m[key])),
+                      best && button(t('maximum') + ' T' + best.n + ' ↗', () => select(turns.indexOf(best)), {
+                        'aria-label': t(label) + ' · ' + t('maximum') + ' T' + best.n,
+                      }),
+                    ),
+                  ),
+                  h('small', null, t('turn')),
+                ),
+                ...turns.map(column),
+              ),
+            ),
+            marked.length > 0 && div('flex monitorEvents', ...marked.map((x) =>
+              button('T' + x.n + ' · ' + events(x).join(' · '), () => select(turns.indexOf(x)), {
+                key: x.n, className: x.monitor.failures ? 'bad' : x.compactions ? 'ok' : '',
+              }))),
+            div('monitorStats',
+              metric(t('reported'), m.reported + ' / ' + m.steps),
+              metric(t('last'), m.last),
+              metric(t('peakInput'), current.peakInput),
+              metric(t('cache'), current.cacheRead),
+              metric(t('sinceStart'), compactions),
+            ),
+          ),
+          div(
+            'box stack checkPoint',
+            div('row', heading(t('handoff') + ' · T' + current.n),
+              div('flex switch', h('small', null, t('moreSteps')),
+                ...[10, 30, 50].map((n) => button(n, () => setHorizon(n), {
+                  key: n, 'aria-pressed': n === horizon, disabled: m.last == null,
+                })))),
+            m.last != null
+              ? div('flex', t('keepSize'), fmt(m.last) + ' × ' + horizon,
+                  h('strong', null, t('projected') + ' ' + fmt(m.last * horizon) + ' Token'))
+              : note(t('missingUsage')),
+            m.last != null && future.length > 0 && div('flex',
+              t('observedInput') + ' · T' + future[0].turn +
+                (future.at(-1).turn === future[0].turn ? '' : '–T' + future.at(-1).turn),
+              h('strong', null, observed.length ? fmt(observed.reduce((sum, s) => sum + s.ordinaryInput, 0)) + ' Token' : '—'),
+              h('small', null, t('reported') + ' ' + observed.length + ' / ' + future.length)),
+            h('div', null, t(guidance)),
+            m.last != null && note(t('forecastNote')),
+          ),
+          h('details', { className: 'box' }, h('summary', null, t('allTurns') + ' · ' + turns.length),
+            div('monitorScroll', h('table', { className: 'monitorTable' },
+              h('thead', null, h('tr', null,
+                ...['turn', ...lanes.map((l) => l.label), 'last', 'reported'].map((k) =>
+                  h('th', { key: k, scope: 'col' }, t(k))))),
+              h('tbody', null, ...turns.map((x, i) =>
+                h('tr', { key: x.n },
+                  h('td', null, button('T' + x.n, () => select(i), { 'aria-pressed': i === index })),
+                  ...lanes.map(({ key }) => h('td', { key }, display(key, x.monitor[key]))),
+                  h('td', null, fmt(x.monitor.last)),
+                  h('td', null, x.monitor.reported + ' / ' + x.monitor.steps),
+                )))))),
+          h('details', { className: 'box' }, h('summary', null, t('method')),
+            div('stack space', note(t('monitorScope')), note(t('monitorCache')), note(t('monitorEvents')), note(t('replayScope')))),
         )
       }
       function Overview({ data }) {
@@ -1380,7 +1646,7 @@ window.__ModuleLoader__.load({
             h(
               'nav',
               { 'aria-label': t('title') },
-              ...['overview', 'failures', 'web', 'agents', 'reviews'].map((k) =>
+              ...['overview', 'monitor', 'failures', 'web', 'agents', 'reviews'].map((k) =>
                 button(t(k) + (k === 'failures' && count ? ` · ${count}` : ''), () => select(k), {
                   key: k,
                   'aria-pressed': k === page,
@@ -1393,6 +1659,7 @@ window.__ModuleLoader__.load({
                 ? read(agents, (list) => h(Children, { list }))
                 : read(main, (data) => {
                     if (page === 'overview') return h(Overview, { data })
+                    if (page === 'monitor') return h(TurnsMonitor, { f: data.facts })
                     if (page === 'failures') return h(Failures, { a: data.evidence })
                     return h(Network, { a: data.evidence })
                   }),

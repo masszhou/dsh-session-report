@@ -86,6 +86,8 @@ test('route registration and disposal follow plugin scope, without agent tools',
   assert.equal(data.facts.input, 15)
   assert.equal(data.facts.latestInput, 15)
   assert.equal(data.facts.uncached, 10)
+  assert.equal(data.facts.turns[0].monitor.first, 15)
+  assert.equal(data.facts.turns[0].monitor.perStep, 5)
   assert.equal(data.facts.turns[0].peakInput, 15)
   assert.equal(data.facts.turns[0].cacheRead, 5)
   assert.equal(data.evidence.failures.length, 1)

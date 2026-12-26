@@ -81,6 +81,11 @@ test('closed and open turns exclude idle time; provider accounting and estimates
       cacheRead: 70,
       peakInput: 120,
       peakStep: 2,
+      compactionsThrough: 0,
+      monitor: {
+        steps: 2, reported: 2, first: 100, last: 120, growth: 20, perStep: null,
+        failures: 0, prunes: 0, status: 'ended',
+      },
       input: 220,
       output: 21,
       tools: 1,
@@ -98,6 +103,11 @@ test('closed and open turns exclude idle time; provider accounting and estimates
       cacheRead: null,
       peakInput: null,
       peakStep: null,
+      compactionsThrough: 0,
+      monitor: {
+        steps: 1, reported: 0, first: null, last: null, growth: null, perStep: null,
+        failures: 0, prunes: 0, status: 'open',
+      },
       input: null,
       output: null,
       tools: 0,
@@ -375,4 +385,64 @@ test('inherited usage and assistant replacements do not create a peak or inflate
   end(6, 5)
   const f = fold(events)
   assert.deepEqual([f.latestInput, f.peakInput, f.peakTurn, f.cacheRead, f.uncached], [4, 4, 5, null, 1])
+})
+
+test('turn monitor measures ordinary steps, including zero reads, and tracks separate context events', () => {
+  const { events, start, end, emit, response } = log()
+  start(1, 14)
+  emit('compaction/summary', 2, { usage })
+  emit('step/start', 3, { step: 1 })
+  response(4, [text('first')], { inputTokens: 10, cacheReadTokens: 90, outputTokens: 1 })
+  emit('compaction/prune', 5, {})
+  emit('compaction/end', 6, { error: 'private' })
+  emit('step/start', 7, { step: 2 })
+  response(8, [text('second')], { inputTokens: 30, outputTokens: 1, totalTokens: 31 })
+  emit('step/start', 9, { step: 3 })
+  emit('assistant/attempt', 10, { step: 3 })
+  end(11, 14, 'aborted')
+  const [t] = fold(events).turns
+  assert.deepEqual(t.monitor, {
+    steps: 3, reported: 2, first: 100, last: 30, growth: -70, perStep: 45,
+    failures: 1, prunes: 1, status: 'aborted',
+  })
+  assert.equal(t.compactions, 1)
+  assert.equal(t.compactionsThrough, 1)
+  assert.equal(t.cacheRead, 160)
+  assert.doesNotMatch(JSON.stringify(t), /private/)
+})
+
+test('monitor excludes inheritance and replacements, retains missing steps and handles multiple calls per step', () => {
+  const { events, start, end, emit, response } = log()
+  const seq = response(1, [text('past')], usage)
+  emit('session/end-seed', 2, { inherited: true })
+  start(3, 5)
+  emit('step/start', 4, { step: 1 })
+  emit('assistant/message', 5, { usage, message: { content: [text('edit')] } }, replace(seq))
+  emit('assistant/attempt', 6, { step: 1 })
+  end(7, 5, 'aborted')
+  start(8, 6)
+  emit('step/start', 9, { step: 1 })
+  response(10, [text('a')], usage)
+  response(11, [text('b')], { inputTokens: 5, cacheReadTokens: 120, outputTokens: 1 })
+  const [a, b] = fold(events, 12).turns.map(t => t.monitor)
+  assert.deepEqual([a.steps, a.reported, a.first, a.growth, a.perStep], [1, 0, null, null, null])
+  assert.deepEqual([b.steps, b.reported, b.first, b.last, b.growth, b.perStep], [1, 1, 100, 125, 25, 190])
+})
+
+test('handoff history counts summaries between turns and replays only ordinary inputs', () => {
+  const { events, start, end, emit, response } = log()
+  start(1)
+  end(2)
+  emit('compaction/summary', 3, { usage })
+  start(4, 2)
+  emit('step/start', 5, { step: 1 })
+  emit('compaction/end', 6, { error: 'failed' })
+  emit('compaction/summary', 7, { usage })
+  response(8, [text('answer')], usage)
+  end(9, 2)
+  const f = fold(events)
+  assert.deepEqual(f.turns.map(t => [t.compactions, t.compactionsThrough]), [[0, 0], [1, 2]])
+  assert.equal(f.timeline[0].ordinaryInput, 100)
+  assert.equal(f.timeline[0].input, 200)
+  assert.equal(f.turns[1].monitor.failures, 1)
 })
