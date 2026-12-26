@@ -45,7 +45,7 @@ window.__ModuleLoader__.load({
       failures: ['Failure events', '失败事件'],
       web: ['Network & memory', '联网与记忆'],
       agents: ['Subagents', '子 Agent'],
-      reviews: ['briefing', '简报'],
+      reviews: ['Briefing', '简报'],
       update: ['Refresh', '刷新'],
       loading: ['Reading session…', '正在读取会话…'],
       fresh: ['Snapshot', '快照'],
@@ -223,8 +223,8 @@ window.__ModuleLoader__.load({
       ]),
     )
     const css = `
-    .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--amber:var(--dsw-alias-state-warn-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
-    .slc{--purple:#9666d8;--teal:#079b9a;--indigo:#6477c9}
+    .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
+    .slc{--purple:#9666d8;--teal:#079b9a}
     .slc .helpRow{position:relative}.slc .help{border-radius:50%;width:20px;height:20px;padding:0;cursor:help;color:var(--blue)}
     .slc .tip{position:fixed;inset:auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:var(--ink);box-shadow:0 6px 26px #0003;font-size:12px;line-height:1.55;font-weight:400}
     .slc .tip:popover-open{display:grid;gap:7px}
@@ -439,16 +439,18 @@ window.__ModuleLoader__.load({
       )
       const warn = (msg) =>
         h('p', { className: 'bad', role: 'alert' }, t(Object.hasOwn(labels, msg) ? msg : 'UNAVAILABLE'))
-      const dot = (key, tint) =>
-        h('span', { key }, h('i', { className: 'dot', style: { background: color(tint) } }), t(key))
-      const mix = [
-        ['prompt', 'blue'],
-        ['schemas', 'purple'],
-        ['human', 'green'],
-        ['injected', 'amber'],
-        ['skills', 'teal'],
-        ['calls', 'indigo'],
-      ]
+      const dot = (key, background) =>
+        h('span', { key }, h('i', { className: 'dot', style: { background } }), t(key))
+      // Match the reference context palette and order without changing DSH's categories.
+      const inputColors = {
+        human: '#257DE0',
+        calls: '#F47230',
+        schemas: '#00B894',
+        prompt: '#F2A600',
+        skills: '#EE7FAC',
+        injected: '#878787',
+      }
+      const mix = Object.entries(inputColors)
       function Help() {
         const id = React.useId()
         const tip = useRef(null)
@@ -523,10 +525,10 @@ window.__ModuleLoader__.load({
             ? mix
             : mode === 'total'
               ? [
-                  ['input', 'blue'],
-                  ['output', 'green'],
+                  ['input', inputColors.human],
+                  ['output', inputColors.schemas],
                 ]
-              : [['tools', 'green']]
+              : [['tools', inputColors.calls]]
         const value = (x, k) => (mode === 'generator' ? x.contextMix?.[k] : x[k])
         function navigate(event, index) {
           const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: turns.length - 1 }[
@@ -593,7 +595,7 @@ window.__ModuleLoader__.load({
             div(
               'flex',
               ...groups.map(([k, c]) => dot(k, c)),
-              dot('failures', 'red'),
+              dot('failures', color('red')),
               mode === 'generator' && h(Help),
             ),
             note(t('byTurn')),
@@ -608,7 +610,7 @@ window.__ModuleLoader__.load({
                   ...groups.map(([k, c]) =>
                     h('i', {
                       key: k,
-                      style: { height: `${((value(x, k) ?? 0) / peak) * 77}%`, background: color(c) },
+                      style: { height: `${((value(x, k) ?? 0) / peak) * 77}%`, background: c },
                     }),
                   ),
                   h('small', { key: 'n' }, x.n),
@@ -660,7 +662,7 @@ window.__ModuleLoader__.load({
                 ...mix.map(([k, c]) =>
                   h('i', {
                     key: k,
-                    style: { background: color(c), width: total ? pct(parts[k] ?? 0, total) : '0%' },
+                    style: { background: c, width: total ? pct(parts[k] ?? 0, total) : '0%' },
                   }),
                 ),
               ),

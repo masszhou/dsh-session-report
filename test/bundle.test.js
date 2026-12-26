@@ -43,10 +43,10 @@ test('native profile config only accepts supported live language settings', () =
   assert.equal(refs[refs[uid].dict.uiLanguage].meta.volatile, true)
 })
 
-test('briefing ships with the approved tab labels and a single model setting', () => {
+test('Briefing ships with the approved tab labels and a single model setting', () => {
   const pkg = JSON.parse(read('package.json'))
   const client = read(pkg.exports['./client'])
-  assert.match(client, /reviews: \['briefing', '简报'\]/)
+  assert.match(client, /reviews: \['Briefing', '简报'\]/)
   assert.match(client, /Briefing model', '简报模型/)
   assert.match(client, /function TopicChart/)
   assert.ok(pkg.files.includes('*.js'))
