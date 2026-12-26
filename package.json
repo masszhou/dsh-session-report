@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-report",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DSH Runtime Cell session diagnostics, input composition and incremental session briefings.",
   "private": true,
   "type": "module",

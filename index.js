@@ -24,6 +24,7 @@ const errors = new Set([
   'REVIEW_TRUNCATED',
   'INVALID_REVIEW',
   'STORAGE_FAILED',
+  'STALE_UPDATE',
 ])
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { 'cache-control': 'no-store' } })
@@ -108,6 +109,13 @@ export function route(query, summaries, ctx, legacy) {
           return reply(await readHistory(legacy, sessionId))
         case 'progress':
           return reply(summaries.progress(sessionId))
+        case 'updateBriefing':
+          if (!/^[a-f0-9]{64}$/.test(input.key ?? '')) return reply({ error: 'BAD_REQUEST' }, 400)
+          return reply(
+            await snapshot(query, sessionId, signal, (events) =>
+              summaries.update(sessionId, completedTurns(events), input.key),
+            ),
+          )
         case 'summaries':
           return reply(
             await snapshot(query, sessionId, signal, (events) =>

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session report",
-    "description": "Report for isolated DSH Runtime Cells. Shows unredacted command and network excerpts. Updates a conclusion and topic chart from the previous briefing and turn excerpts. Existing summaries seed the first briefing. Charges may apply. Strongly discouraged on a direct host."
+    "description": "Report for isolated DSH Runtime Cells. Shows unredacted command and network excerpts. Updates a conclusion and topic chart from the previous briefing and turn excerpts. Historical updates require confirmation. Charges may apply. Strongly discouraged on a direct host."
   }
 }

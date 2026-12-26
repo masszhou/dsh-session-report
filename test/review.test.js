@@ -388,7 +388,9 @@ test('failed middle turn retains last good frame, halts descendants, retry resum
 test('legacy summaries seed a single snapshot, never replay old excerpts, preserve original data', async (t) => {
   const { service, calls, dir, configure } = await setup(t, (o) => {
     const prompt = o.messages[0].content[0].text
-    return prompt.includes('初始化仅使用') ? from(JSON.stringify(report(2))) : respondBrief(o)
+    if (prompt.includes('初始化仅使用')) return from(JSON.stringify(report(2)))
+    if (!prompt.includes('上一版简报')) return from('{"lessons":[]}')
+    return from(JSON.stringify({ ...report(3), lessons: [] }))
   })
   const turns = completedTurns(log(3))
   configure('off')
@@ -409,22 +411,28 @@ test('legacy summaries seed a single snapshot, never replay old excerpts, preser
   await service.idle()
   assert.equal(calls.length, 0)
   configure('follow')
-  service.schedule('s', turns)
+  const preview = service.schedule('s', turns)
   await service.idle()
-  assert.equal(calls.length, 2)
-  const seed = JSON.stringify(calls[0].messages)
+  assert.equal(calls.length, 0)
+  assert.equal(preview.plan.initialize, true)
+  assert.equal(preview.plan.remaining, 4)
+  service.update('s', turns, preview.plan.key)
+  await service.idle()
+  assert.equal(calls.length, 4)
+  const seed = JSON.stringify(calls[1].messages)
   assert.match(seed, /archived-1.*archived-2/)
   assert.doesNotMatch(seed, /task[123]/)
-  assert.match(calls[1].messages[0].content[0].text, /Report 2.*\n当前轮记录\n.*task3/)
-  assert.doesNotMatch(JSON.stringify(calls[1].messages), /archived-/)
+  assert.match(calls[3].messages[0].content[0].text, /Report 2.*\n当前轮记录\n.*task3/)
+  assert.doesNotMatch(JSON.stringify(calls[3].messages), /archived-/)
   const after = service.schedule('s', turns)
   assert.deepEqual(
     after.rows.map((x) => x.turn),
     [2, 3],
   )
   assert.equal(after.legacy[0].summary, 'archived-1')
+  assert.equal(after.plan.total, 0)
   await service.idle()
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 4)
 })
 
 test('fork-local first turn can start later and aborted input survives', async (t) => {
@@ -552,8 +560,8 @@ test('at most two independent lessons survive, preserving a valid briefing on no
     ['缺少关联', 'invalid'], ['伪造', 'prunes', 1000], ['长'.repeat(151), null],
     [one, 'prunes'], [one.slice(0, -1), null], ['Keep the verified fallback.', null], ['Extra.', null],
   ]).lessons, [
-    { text: one, metric: 'prunes', value: 21 },
-    { text: 'Keep the verified fallback.', metric: null, value: null },
+    { text: one, metric: 'prunes', value: 21, indicator: null },
+    { text: 'Keep the verified fallback.', metric: null, value: null, indicator: null },
   ])
 })
 
@@ -585,7 +593,222 @@ test('lessons share one call per turn with bounded real metrics and no raw tool 
   assert.equal(calls.length, 2)
   assert.doesNotMatch(JSON.stringify(calls), /PRIVATE/)
   const previous = JSON.parse(calls[1].messages[0].content[0].text.split(/\n(?:上一版简报|当前轮记录)\n/)[1])
-  assert.deepEqual(previous.lessons, [['该路由拒绝 reasoning.effort=none 的压缩请求。', 'compressionFailures']])
+  assert.deepEqual(previous.lessons, [['该路由拒绝 reasoning.effort=none 的压缩请求。', 'compressionFailures', null]])
   assert.equal(JSON.parse(rows[0].report).lessons[0].value, 48)
   assert.equal(JSON.parse(rows[1].report).lessons, undefined)
+})
+
+function insertOld(dir, turns, { seed = false, metered = false } = {}) {
+  const digest = (x) => createHash('sha256').update(x).digest('hex')
+  const session = digest('s')
+  const db = new DatabaseSync(join(dir, 'summaries.sqlite'))
+  let id
+  for (const turn of turns) {
+    id = id ? digest(id + turn.id) : turn.id
+    if (seed) db.prepare('INSERT INTO summaries VALUES(?,?,?,?,?,?,?)').run(
+      session, turn.id, 'fake', 'old', 'old summary ' + turn.turn, null, 25)
+    if (!seed || turn === turns.at(-1)) {
+      db.prepare('INSERT INTO briefings VALUES(?,?,?,?,?,?,?)').run(
+        session, id, 'fake', 'old', JSON.stringify(report(turn.turn)), null, 50)
+      if (metered) db.prepare('INSERT INTO briefing_calls VALUES(?,?,?)').run(session, id, 100)
+    }
+  }
+  db.close()
+}
+
+test('legacy prefix: preview is free, stale or duplicate confirmation never spends, only lessons backfill', async (t) => {
+  const { service, calls, dir, configure } = await setup(t, async function* ({ messages }) {
+    const current = JSON.parse(messages[0].content[0].text.split('当前轮记录\n').at(-1))
+    yield { type: 'text-delta', text: JSON.stringify({ lessons: current.turn === 1
+      ? [['本路由压缩请求不接受关闭推理。', 'compressionFailures', 'I1']] : [] }) }
+    yield { type: 'usage', usage: { totalTokens: 25 } }
+    yield finish
+  })
+  const events = log(4)
+  events.splice(2, 0, { type: 'compaction/end', data: {
+    error: 'litellm API error (400): UnsupportedParamsError: reasoning.effort=none is not supported PRIVATE',
+  } })
+  const turns = completedTurns(events)
+  service.progress('s')
+  insertOld(dir, turns, { seed: true })
+  const before = service.schedule('s', turns)
+  assert.equal(before.rows.length, 1)
+  assert.equal(before.rows[0].metadata.pluginVersion, null)
+  assert.equal(before.plan.remaining, 4)
+  assert.equal(before.plan.briefing, 0)
+  assert.equal(before.plan.lessons, 4)
+  assert.equal(before.plan.key, service.schedule('s', turns).plan.key)
+  configure('off')
+  assert.throws(() => service.update('s', turns, before.plan.key), { code: 'STALE_UPDATE' })
+  configure('["new","model"]')
+  assert.throws(() => service.update('s', turns, before.plan.key), { code: 'STALE_UPDATE' })
+  configure('follow')
+  assert.throws(() => service.update('s', completedTurns(log(5)), before.plan.key), { code: 'STALE_UPDATE' })
+  await service.idle()
+  assert.equal(calls.length, 0)
+  service.update('s', turns, before.plan.key)
+  assert.throws(() => service.update('s', turns, before.plan.key), { code: 'STALE_UPDATE' })
+  await service.idle()
+  const after = service.schedule('s', turns)
+  assert.equal(after.rows[0].report, before.rows[0].report)
+  assert.equal(after.rows[0].saved, before.rows[0].saved)
+  assert.equal(after.plan.key, null)
+  assert.equal(after.plan.usage.tokens, 100)
+  assert.equal(after.usage.unmetered, 1)
+  assert.equal(after.lessonFrames.length, 4)
+  assert.deepEqual(after.lessonFrames.map(f => f.lessons.length), [1, 0, 0, 0])
+  assert.equal(after.lessonFrames[1].metadata.lessons.status, 'complete')
+  assert.equal(after.lessonFrames[1].metadata.lessons.tokens, 25)
+  assert.match(after.lessonFrames[0].lessons[0].indicator, /HTTP 400.*UnsupportedParamsError.*effort=none/)
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE|old summary|上一版简报/)
+  assert.throws(() => service.update('s', turns, before.plan.key), { code: 'STALE_UPDATE' })
+  assert.equal(calls.length, 4)
+})
+
+test('0.4.1 with zero lessons is complete, plugin-only bumps are free, content versions are independent', async (t) => {
+  const { service, dir, ctx, calls } = await setup(t, ({ messages }) => {
+    const prompt = messages[0].content[0].text
+    const { turn } = JSON.parse(prompt.split('当前轮记录\n').at(-1))
+    return from(JSON.stringify(prompt.includes('上一版简报') ?
+      { ...report(turn), conclusion: 'Updated ' + turn, lessons: [['Not requested.', null]] } :
+      { lessons: [['Take a verified backup.', null, null]] }))
+  })
+  const turns = completedTurns(log(2))
+  service.progress('s')
+  insertOld(dir, turns, { metered: true })
+  const open = (briefingVersion, lessonsVersion) => {
+    const next = createSummaries(ctx, dir, () => 'follow', { pluginVersion: '9.9.9', briefingVersion, lessonsVersion })
+    t.after(() => next.dispose())
+    return next
+  }
+  const old = open(1, 1).schedule('s', turns)
+  assert.equal(old.plan.total, 0)
+  assert.equal(old.rows[1].metadata.pluginVersion, '0.4.1')
+  assert.equal(old.lessonFrames[0].lessons.length, 0)
+  const lessons = open(1, 2)
+  const preview = lessons.schedule('s', turns)
+  assert.equal(preview.plan.lessons, 2)
+  assert.equal(calls.length, 0)
+  lessons.update('s', turns, preview.plan.key)
+  await lessons.idle()
+  assert.equal(calls.length, 2)
+  const main = open(2, 2)
+  const p = main.schedule('s', turns)
+  assert.equal(p.plan.lessons, 0)
+  assert.equal(p.plan.briefing, 2)
+  assert.equal(p.rows[1].report, old.rows[1].report)
+  main.update('s', turns, p.plan.key)
+  await main.idle()
+  const done = main.schedule('s', turns)
+  assert.equal(calls.length, 4)
+  assert.match(calls[3].messages[0].content[0].text, /Updated 1/)
+  assert.equal(done.plan.total, 0)
+  assert.equal(done.rows[0].metadata.briefingVersion, 2)
+  assert.equal(done.rows[0].metadata.lessonsVersion, 2)
+  assert.equal(done.lessonFrames[0].lessons[0].text, 'Take a verified backup.')
+  assert.equal(done.lessonFrames[0].lessons[0].indicator, null)
+  assert.equal(JSON.parse(done.rows[1].report).conclusion, 'Updated 2')
+})
+
+test('failed update leaves original visible, survives restart and resumes only uncommitted steps', async (t) => {
+  const { service, calls, ctx, dir } = await setup(t, () => from(calls.length === 2 ? '{}' : '{"lessons":[]}'))
+  const turns = completedTurns(log(3))
+  service.progress('s')
+  insertOld(dir, turns)
+  const before = service.schedule('s', turns)
+  service.update('s', turns, before.plan.key)
+  await service.idle()
+  service.dispose()
+  const next = createSummaries(ctx, dir, () => 'follow')
+  t.after(() => next.dispose())
+  const partial = next.schedule('s', turns)
+  assert.equal(partial.lessonFrames.length, 0)
+  assert.equal(partial.plan.remaining, 2)
+  assert.equal(partial.plan.error, 'INVALID_REVIEW')
+  assert.deepEqual(partial.rows, before.rows)
+  await next.idle()
+  assert.equal(calls.length, 2)
+  assert.throws(() => next.update('s', turns, before.plan.key), { code: 'STALE_UPDATE' })
+  next.update('s', turns, partial.plan.key)
+  await next.idle()
+  assert.equal(calls.length, 4)
+  assert.deepEqual(calls.map(x => x.model), ['model1', 'model1', 'model1', 'model3'])
+  assert.equal(next.schedule('s', turns).plan.total, 0)
+})
+
+test('an aborted history update requires fresh confirmation and preserves completed calls', async (t) => {
+  const started = Promise.withResolvers()
+  const { service, calls, ctx, dir } = await setup(t, async function* ({ signal }) {
+    if (calls.length === 2) {
+      started.resolve()
+      await new Promise(resolve => signal.addEventListener('abort', resolve))
+    }
+    yield* from('{"lessons":[]}')
+  })
+  const turns = completedTurns(log(2))
+  service.progress('s')
+  insertOld(dir, turns)
+  service.update('s', turns, service.schedule('s', turns).plan.key)
+  await started.promise
+  const next = createSummaries(ctx, dir, () => 'follow')
+  t.after(() => next.dispose())
+  assert.equal(next.schedule('s', turns).plan.key, null)
+  service.dispose()
+  await service.idle()
+  const state = next.schedule('s', turns)
+  assert.equal(state.plan.remaining, 1)
+  assert.equal(state.plan.error, 'REVIEW_UNKNOWN')
+  assert.equal(calls.length, 2)
+  next.update('s', turns, state.plan.key)
+  await next.idle()
+  assert.equal(calls.length, 3)
+  assert.equal(next.schedule('s', turns).plan.total, 0)
+})
+
+test('indicator fields must reference matching observed diagnostics and stay out of prose', async (t) => {
+  const { service, calls } = await setup(t, () => from(JSON.stringify({
+    ...report(1),
+    lessons: [
+      ['检查工作目录后再执行文件读取。', 'toolFailures', 'I1'],
+      ['保留可重现的失败条件。', null, 'PRIVATE'],
+    ],
+  })))
+  const events = log(1)
+  events.splice(-1, 0, { type: 'tool/call', data: { name: 'read', callId: 'fail' } },
+    { type: 'tool/result', data: { error: { code: 'PERMISSION_DENIED', message: 'EACCES: PRIVATE' },
+      message: { toolCallId: 'fail' } } })
+  const turns = completedTurns(events)
+  service.schedule('s', turns)
+  await service.idle()
+  const data = service.schedule('s', turns)
+  assert.equal(data.plan.total, 0)
+  assert.equal(data.rows[0].metadata.pluginVersion, data.plan.pluginVersion)
+  assert.equal(data.rows[0].metadata.status, 'complete')
+  const [a, b] = data.lessonFrames[0].lessons
+  assert.equal(a.indicator, 'read · PERMISSION_DENIED · EACCES')
+  assert.doesNotMatch(a.text, /EACCES/)
+  assert.equal(b.indicator, null)
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE/)
+  assert.doesNotMatch(JSON.stringify(data), /PRIVATE/)
+})
+
+test('old lesson with an unambiguous signal can gain an indicator locally', async (t) => {
+  const { service, dir, calls } = await setup(t)
+  const events = log(1)
+  events.splice(-1, 0, ...[150, 70].map(inputTokens => ({
+    type: 'assistant/message', data: { usage: { inputTokens, outputTokens: 1 } },
+  })))
+  const turns = completedTurns(events)
+  service.progress('s')
+  insertOld(dir, turns, { metered: true })
+  const db = new DatabaseSync(join(dir, 'summaries.sqlite'))
+  const old = JSON.stringify({ ...report(1), lessons: [{ text: 'Change.', metric: 'inputDrop', value: 80 }] })
+  db.prepare('UPDATE briefings SET report=?').run(old)
+  db.close()
+  const migrated = service.schedule('s', turns)
+  assert.equal(migrated.plan.remaining, 0)
+  assert.equal(migrated.lessonFrames[0].lessons[0].indicator, '150 → 70 Token')
+  assert.equal(migrated.rows[0].report, old)
+  await service.idle()
+  assert.equal(calls.length, 0)
 })

@@ -10,10 +10,32 @@ window.__ModuleLoader__.load({
       interfaceLanguage: ['Report language', '报告界面语言'],
       auto: ['Follow DSH', '跟随 DSH'],
       scope: [
-        'Runtime Cell only. The selected model receives the prior briefing and current turn excerpts. Missing turns are filled in order. Existing 0.2 summaries seed one briefing. Charges may apply.',
-        '仅建议在 Runtime Cell 使用。模型读取上版简报和本轮摘录，按序补齐缺项。连续的旧摘要合并初始化一次，可能计费。',
+        'Runtime Cell only. The selected model receives the prior briefing and current turn excerpts. Missing turns are filled in order. Historical updates require confirmation. Charges may apply.',
+        '仅建议在 Runtime Cell 使用。模型读取上版简报和本轮摘录，按序补齐缺项。历史更新需确认，可能计费。',
       ],
       summaryModel: ['Briefing model', '简报模型'],
+      upgrade: ['Update', '更新'],
+      currentContent: ['Up to date', '已是最新'],
+      upgradeConfirm: ['Confirm update', '确认更新'],
+      dismiss: ['Cancel', '取消'],
+      updateTitle: ['Update archived content', '更新历史内容'],
+      keepMain: ['Keep conclusion and topic chart', '保留结论与主题图'],
+      initMain: ['Create briefing from archive', '从旧摘要初始化简报'],
+      renewMain: ['Refresh conclusion and topic chart', '更新结论与主题图'],
+      renewLessons: ['Update lessons', '更新经验教训'],
+      keepLessons: ['Keep lessons', '保留经验教训'],
+      estimateCalls: ['Expected model calls', '预计模型调用'],
+      resumeCount: ['Saved checkpoints', '已完成并保存'],
+      updating: ['Updating archive', '正在更新历史内容'],
+      updateCost: ['Of which updates', '其中历史更新'],
+      updateNotice: [
+        'Calls may incur charges. Unrecorded historical tokens cannot be recovered. The current report stays visible until all updates succeed.',
+        '调用模型可能产生费用。旧版未记录的用量无法补回。全部成功前仍显示原简报。',
+      ],
+      indicator: ['Indicator', '关联特征'],
+      versions: ['Content versions', '内容版本'],
+      legacyVersion: ['Unknown release', '旧版版本号未知'],
+      STALE_UPDATE: ['Preview expired. Refresh and review the new scope.', '更新范围已变化，请刷新后重新核对。'],
       briefTotal: ['Briefing tokens', '简报总用量'],
       briefPartial: ['Reported briefing tokens', '简报已知用量'],
       briefMissing: ['Usage unavailable', '用量未记录'],
@@ -363,6 +385,9 @@ window.__ModuleLoader__.load({
     .slc details>summary{cursor:pointer;font-weight:550}.slc .log{display:grid;grid-template-columns:155px 110px 1fr;gap:6px;align-items:baseline}.slc code,.slc pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:inherit}.slc pre{max-height:38vh;overflow:auto;background:var(--soft);border-radius:8px;padding:12px;margin:0}
     .slc .history{border-left:2px solid var(--line);padding-left:16px;margin-left:5px}.slc .history summary{position:relative}.slc .history summary:before{content:'';position:absolute;left:-22px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--blue)}.slc .reviewrow{display:grid;grid-template-columns:155px 1fr;gap:6px}
     .slc main.briefWide{max-width:1580px}
+    .slc .upgradePanel{border-color:color-mix(in srgb,var(--blue) 40%,var(--line));gap:9px}
+    .slc .lessonSignal{display:block;color:var(--muted);font-size:12px;margin:4px 0 0}
+    .slc .lessonSignal code{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
     .slc .briefUsage{font-weight:550;cursor:help;border-bottom:1px dotted var(--muted)}
     .slc .lesson{display:grid;grid-template-columns:52px 1fr auto;align-items:baseline;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
     .slc .lesson button{padding:2px 6px;color:var(--blue)}.slc .lesson small{white-space:nowrap;background:var(--soft);border-radius:5px;padding:3px 7px}
@@ -1488,7 +1513,7 @@ window.__ModuleLoader__.load({
           tokens == null ? t('briefMissing') : t(partial ? 'briefPartial' : 'briefTotal') + ' ' + fmt(tokens) + ' Token')
       }
 
-      function Lessons({ frames, choose }) {
+      function Lessons({ frames, choose, snapshots }) {
         const labels = {
           compressionFailures: 'compactFailed', compactions: 'compactions', prunes: 'prune',
           inputRise: 'inputRise', inputDrop: 'inputDrop', toolFailures: 'tool', commandExits: 'shell',
@@ -1496,7 +1521,7 @@ window.__ModuleLoader__.load({
         const entries = []
         const seen = new Set()
         for (const frame of frames) {
-          for (const lesson of JSON.parse(frame.report).lessons ?? []) {
+          for (const lesson of frame.lessons) {
             const key = lesson.text.replace(/[。.！!]$/u, '').trim().toLowerCase()
             if (seen.has(key)) continue
             seen.add(key)
@@ -1504,11 +1529,14 @@ window.__ModuleLoader__.load({
           }
         }
         if (!entries.length) return null
-        function entry({ frame, text, metric, value }) {
+        function entry({ frame, text, metric, value, indicator }) {
           const delta = metric === 'inputRise' || metric === 'inputDrop'
           return h('div', { className: 'lesson', key: frame.id + text },
-            button('T' + frame.turn, () => choose(frame.id), { title: turnLabel(frame.turn) }),
-            h('span', null, text),
+            snapshots.has(frame.id)
+              ? button('T' + frame.turn, () => choose(frame.id), { title: turnLabel(frame.turn) })
+              : h('span', null, 'T' + frame.turn),
+            h('span', null, text, indicator && h('span', { className: 'lessonSignal' },
+              t('indicator') + ' · ', h('code', null, indicator))),
             metric && h('small', null, t(labels[metric]), delta ? ' ' : ' ×', fmt(value), delta ? ' Token' : ''))
         }
         return div('lessons box',
@@ -1519,7 +1547,48 @@ window.__ModuleLoader__.load({
             ...entries.slice(3).map(entry)))
       }
 
-      function Briefing({ rows, disabled, retry, usage }) {
+      function Upgrade({ plan, updating, disabled, submit, frame, notice }) {
+        const [preview, show] = useState(null)
+        const meta = frame?.metadata
+        if (!plan?.complete || !meta) return null
+        const title = [
+          t('versions') + ' · ' + (meta.pluginVersion ?? t('legacyVersion')),
+          t('reviews') + ' v' + meta.briefingVersion + ' → v' + plan.briefingVersion,
+          t('lessons') + ' v' + meta.lessonsVersion + ' → v' + plan.lessonsVersion,
+          meta.lessons.generatedAt && date(meta.lessons.generatedAt) + ' · ' + meta.lessons.model,
+        ].filter(Boolean).join(' · ')
+        const open = !!preview && preview === plan.key && !updating
+        return div('stack',
+          div('flex',
+            updating || plan.updating
+              ? h('small', { role: 'status' }, t('updating') + ' · ' +
+                  (updating ? updating.done + ' / ' + updating.total : '…'))
+              : plan.total
+                ? button(t('upgrade'), () => show(open ? null : plan.key), { disabled: disabled || !plan.key,
+                    title, 'aria-expanded': open })
+                : h('small', { className: 'ok', title }, '✓ ' + t('currentContent')),
+            plan.usage.calls > 0 && h('small', null, t('updateCost') + ' ' + fmt(plan.usage.tokens) +
+              ' Token · ' + t('briefCoverage') + ' ' + plan.usage.reported + ' / ' + plan.usage.calls),
+            !updating && !plan.updating && plan.error && div('flex',
+              plan.failedTurn && 'T' + plan.failedTurn, warn(plan.error)),
+            notice && warn(notice)),
+          open && div('box stack upgradePanel',
+            heading(t('updateTitle')),
+            div('flex',
+              h('span', null, plan.briefing
+                ? t(plan.initialize ? 'initMain' : 'renewMain') + ' · ' + plan.briefing : t('keepMain')),
+              h('small', null, '/'),
+              h('span', null, plan.lessons ? t('renewLessons') + ' · ' + plan.lessons : t('keepLessons'))),
+            div('flex', h('strong', null, t('estimateCalls') + ' · ' + plan.remaining),
+              plan.models.join(', '), plan.total > plan.remaining &&
+                h('small', null, t('resumeCount') + ' ' + (plan.total - plan.remaining) + ' / ' + plan.total)),
+            note(t('updateNotice')),
+            div('flex', button(t('upgradeConfirm'), () => { show(null); submit(preview) }),
+              button(t('dismiss'), () => show(null)))),
+        )
+      }
+
+      function Briefing({ rows, disabled, retry, usage, plan, updating, submit, lessonFrames, notice }) {
         const [chosen, choose] = useState(null)
         const [currentOnly, limit] = useState(false)
         const ready = rows.filter((x) => x.report)
@@ -1559,6 +1628,7 @@ window.__ModuleLoader__.load({
                 button(t('latest'), () => choose(null), { disabled: !chosen }),
               ),
           ),
+          h(Upgrade, { plan, updating, disabled, submit, frame: frame ?? rows[0], notice }),
           active &&
             h(
               'small',
@@ -1576,7 +1646,7 @@ window.__ModuleLoader__.load({
               warn(failure.error),
               !disabled && button(t('retry'), () => retry(failure.id)),
             ),
-          !disabled && !active && !failure && latest !== rows.at(-1) && warn('STORAGE_FAILED'),
+          !disabled && !plan?.initialize && !active && !failure && latest !== rows.at(-1) && warn('STORAGE_FAILED'),
           frame &&
             div(
               'briefLead',
@@ -1585,41 +1655,52 @@ window.__ModuleLoader__.load({
             ),
           frame &&
             h(TopicChart, { report, snapshot: frame.id, currentOnly, toggle: () => limit(!currentOnly) }),
-          frame && h(Lessons, { frames: ready.slice(0, index + 1), choose }),
+          frame && h(Lessons, {
+            frames: (lessonFrames ?? []).filter((x) => x.turn <= frame.turn),
+            snapshots: new Set(ready.map((x) => x.id)), choose,
+          }),
         )
       }
       function Summaries({ sessionId, revision }) {
         const [state, set] = useState({})
         const [attempt, retry] = useState(0)
         const retryId = useRef()
+        const updateKey = useRef()
         const history = useData(sessionId, 'history', 0)
         useEffect(() => {
           const controller = new AbortController()
           const { signal } = controller
           let timer
           async function load() {
+            const id = retryId.current
+            const key = updateKey.current
+            retryId.current = updateKey.current = undefined
             try {
-              const id = retryId.current
-              retryId.current = undefined
-              const data = await request(sessionId, 'summaries', { id }, signal)
+              const data = key
+                ? await request(sessionId, 'updateBriefing', { key }, signal)
+                : await request(sessionId, 'summaries', { id }, signal)
               if (signal.aborted) return
               set(data)
               async function poll() {
                 try {
-                  const { records, pending, usage } = await request(sessionId, 'progress', {}, signal)
+                  const { records, pending, usage, updating } = await request(sessionId, 'progress', {}, signal)
                   if (signal.aborted) return
+                  if (!pending.length && !updating) return load()
                   const index = new Map(records.map((x) => [x.id, x]))
                   const active = new Set(pending)
                   const rows = data.rows.map((x) => ({ ...x, ...index.get(x.id), pending: active.has(x.id) }))
-                  set({ ...data, rows, usage })
-                  if (rows.some((x) => x.pending)) timer = setTimeout(poll, 2000)
+                  set({ ...data, rows, usage, updating })
+                  timer = setTimeout(poll, 2000)
                 } catch (e) {
-                  if (!signal.aborted) set({ error: e.message })
+                  if (!signal.aborted) set((old) => ({ ...old, updating: null, notice: e.message }))
                 }
               }
-              if (data.rows.some((x) => x.pending)) timer = setTimeout(poll, 1200)
+              if (data.updating || data.rows.some((x) => x.pending)) timer = setTimeout(poll, 1200)
+              else if (data.plan?.updating) timer = setTimeout(load, 5000)
             } catch (e) {
-              if (!signal.aborted) set({ error: e.message })
+              if (signal.aborted) return
+              if (key) set((old) => ({ ...old, updating: null, notice: e.message }))
+              else set({ error: e.message })
             }
           }
           load()
@@ -1640,6 +1721,15 @@ window.__ModuleLoader__.load({
                 : h(Briefing, {
                     rows: state.rows,
                     usage: state.usage,
+                    lessonFrames: state.lessonFrames,
+                    plan: state.plan,
+                    notice: state.notice,
+                    updating: state.updating,
+                    submit: (key) => {
+                      updateKey.current = key
+                      set({ ...state, updating: { done: state.plan.total - state.plan.remaining, total: state.plan.total } })
+                      retry((n) => n + 1)
+                    },
                     disabled: state.disabled,
                     retry: (id) => {
                       retryId.current = id
@@ -1719,7 +1809,7 @@ window.__ModuleLoader__.load({
               ),
             ),
             page === 'reviews'
-              ? h(Summaries, { sessionId, revision: `${revision}:${running}` })
+              ? h(Summaries, { key: sessionId, sessionId, revision: `${revision}:${running}` })
               : page === 'agents'
                 ? read(agents, (list) => h(Children, { list }))
                 : read(main, (data) => {

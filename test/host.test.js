@@ -230,3 +230,23 @@ test('review HTTP failure response contains only known error categories', async 
     assert.deepEqual(await result.json(), { error: code === 'unknown-private' ? 'UNAVAILABLE' : code })
   }
 })
+
+test('historical updates require a confirmation bound to local completed turns', async () => {
+  const calls = []
+  const handler = route({ observeSession: async (id) => session(id) }, {
+    update(sessionId, turns, key) {
+      calls.push({ sessionId, turns, key })
+      if (key !== 'a'.repeat(64)) throw Object.assign(new Error('private'), { code: 'STALE_UPDATE' })
+      return { updating: { done: 0, total: 1 } }
+    },
+  })
+  assert.equal((await call(handler, 'updateBriefing')).status, 400)
+  assert.equal(calls.length, 0)
+  const stale = await call(handler, 'updateBriefing', { key: 'b'.repeat(64) })
+  assert.deepEqual(await stale.json(), { error: 'STALE_UPDATE' })
+  const response = await call(handler, 'updateBriefing', { key: 'a'.repeat(64), model: 'ignored', turns: [] })
+  assert.equal(response.status, 200)
+  assert.equal(calls[1].sessionId, 'root')
+  assert.deepEqual(calls[1].turns.map(x => x.turn), [2])
+  assert.doesNotMatch(calls[1].turns[0].evidence, /inherited secret/)
+})

@@ -2,7 +2,11 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { briefingPrompt, parseBriefing, turnSignals } from './briefing.js'
+import { briefingPrompt, lessonsPrompt, parseBriefing, parseLessons, turnSignals } from './briefing.js'
+import {
+  release, initializeRevisions, atomic, savePart, lastUsage,
+  planUpdate, claimUpdate, checkpointUpdate, publishUpdate,
+} from './revisions.js'
 import { usageCounts } from './fold.js'
 import { request } from './review.js'
 
@@ -80,10 +84,11 @@ function selection(setting, item) {
   return []
 }
 
-export function createSummaries(ctx, root, setting) {
+export function createSummaries(ctx, root, setting, versions = release) {
   let db,
     tail = Promise.resolve()
   const pending = new Set()
+  const updating = new Map()
   const unload = new AbortController()
 
   function archive() {
@@ -103,6 +108,7 @@ export function createSummaries(ctx, root, setting) {
         CREATE TABLE IF NOT EXISTS briefing_calls(
         session TEXT NOT NULL, id TEXT NOT NULL, tokens INTEGER);
         CREATE INDEX IF NOT EXISTS calls_by_session ON briefing_calls(session, id)`)
+      initializeRevisions(next)
       db = next
     }
     return db
@@ -141,9 +147,19 @@ export function createSummaries(ctx, root, setting) {
   async function generate(session, item, configured, previous, first, parent) {
     if (unload.signal.aborted || setting() !== configured) return
     // Fetch after earlier queued work settles, including a manual retry.
-    const prior =
-      parent &&
-      archive().prepare('SELECT report FROM briefings WHERE session=? AND id=?').get(session, parent)?.report
+    let prior = parent && archive().prepare('SELECT report FROM briefings WHERE session=? AND id=?')
+      .get(session, parent)?.report
+    if (prior) {
+      const current = archive().prepare("SELECT lessons FROM briefing_parts WHERE session=? AND id=? AND part='lessons'")
+        .get(session, parent)
+      if (current) {
+        const previous = JSON.parse(prior)
+        delete previous.lessons
+        const lessons = JSON.parse(current.lessons)
+        if (lessons.length) previous.lessons = lessons
+        prior = JSON.stringify(previous)
+      }
+    }
     if (parent && !prior) return
     const [provider, model] = selection(configured, item)
     // Claim the turn before sending. Interrupted requests have unknown billing
@@ -158,41 +174,88 @@ export function createSummaries(ctx, root, setting) {
           .prepare("INSERT OR IGNORE INTO briefings VALUES (?, ?, ?, ?, NULL, 'REVIEW_UNKNOWN', ?)")
           .run(session, item.id, provider ?? null, model ?? null, Date.now())
     if (!claimed.changes) return
-    let report = null,
-      error = null
+    const { result, error } = await invoke(session, item.id, provider, model, item, first, prior, 'new')
+    if (unload.signal.aborted) return
+    const saved = Date.now()
+    const db = archive()
+    atomic(db, () => {
+      db.prepare('INSERT OR REPLACE INTO briefings VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(session, item.id, provider ?? null, model ?? null,
+          result ? JSON.stringify(result.report) : null, error, saved)
+      if (!result) return
+      const source = { provider, model, saved, pluginVersion: versions.pluginVersion,
+        tokens: lastUsage(db, session, item.id)?.tokens ?? null }
+      savePart(db, session, item.id, 'briefing', versions.briefingVersion, source)
+      if (!item.seed) savePart(db, session, item.id, 'lessons', versions.lessonsVersion, source, result.lessons)
+    })
+  }
+
+  async function invoke(session, callId, provider, model, item, first, prior, mode) {
+    const main = mode !== 'lessons'
+    const strictLessons = mode === 'lessons' || mode === 'both'
     const signal = AbortSignal.any([unload.signal, AbortSignal.timeout(120000)])
     try {
       const llm = ctx.get('llm')
-      if (!provider || !model || !llm) error = 'MODEL_UNAVAILABLE'
-      else {
-        const cancel = new Promise((_, reject) =>
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
-        )
-        const prompt = briefingPrompt(first, prior, item)
-        const raw = await Promise.race([
-          request(llm, provider, model, prompt, signal, () => meter(session, item.id)),
-          cancel,
-        ])
-        const parsed = parseBriefing(raw, first, item.turn, item.signals?.metrics)
-        if (item.seed) delete parsed.lessons
-        report = JSON.stringify(parsed)
-      }
+      if (!provider || !model || !llm) return { error: 'MODEL_UNAVAILABLE' }
+      const cancel = new Promise((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+      )
+      const prompt = main
+        ? briefingPrompt(first, prior, item, mode !== 'briefing')
+        : lessonsPrompt(item)
+      const raw = await Promise.race([
+        request(llm, provider, model, prompt, signal, () => meter(session, callId)),
+        cancel,
+      ])
+      const report = main
+        ? parseBriefing(raw, first, item.turn, item.signals?.metrics, item.signals?.indicators)
+        : null
+      if (main && item.seed) delete report.lessons
+      const lessons = strictLessons ? parseLessons(raw, item.signals) : report?.lessons ?? []
+      return { result: { report, lessons }, error: null }
     } catch (e) {
-      error = signal.aborted
+      return { error: signal.aborted
         ? 'REVIEW_TIMEOUT'
-        : /^REVIEW_[A-Z_]+$|^INVALID_REVIEW$/.test(e?.code)
-          ? e.code
-          : 'REVIEW_FAILED'
+        : /^REVIEW_[A-Z_]+$|^INVALID_REVIEW$/.test(e?.code) ? e.code : 'REVIEW_FAILED' }
     }
-    if (unload.signal.aborted) return
-    archive()
-      .prepare('INSERT OR REPLACE INTO briefings VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(session, item.id, provider ?? null, model ?? null, report, error, Date.now())
+  }
+
+  async function upgrade(session, work, configured, first, status) {
+    const db = archive()
+    const staged = new Map()
+    for (const task of work) {
+      if (unload.signal.aborted || setting() !== configured) return
+      const { item, checkpoint, main, extract, parent, provider, model } = task
+      if (checkpoint?.result) {
+        if (main) staged.set(item.id, JSON.stringify(JSON.parse(checkpoint.result).report))
+        continue
+      }
+      const prior = main && parent && (staged.get(parent) ??
+        db.prepare('SELECT report FROM briefings WHERE session=? AND id=?').get(session, parent)?.report)
+      if (main && parent && !prior) return
+      const attempt = claimUpdate(db, session, task, versions)
+      if (!attempt) return
+      status.turn = item.turn
+      status.attempt = attempt
+      const { result, error } = await invoke(
+        session, attempt, provider, model, item, first, prior,
+        main ? (extract ? 'both' : 'briefing') : 'lessons',
+      )
+      if (unload.signal.aborted) return
+      if (main && result) {
+        // A report-only update must not silently replace the lesson pass.
+        if (!extract) delete result.report.lessons
+        staged.set(item.id, JSON.stringify(result.report))
+      }
+      if (!checkpointUpdate(db, session, attempt, result, error) || error) return
+      status.done++
+    }
+    publishUpdate(db, session, work, versions)
   }
 
   // Key a snapshot by its entire prefix. Editing an earlier turn invalidates
   // dependent snapshots, but a refresh or a model switch does not.
-  function schedule(sessionId, turns, retry) {
+  function schedule(sessionId, turns, retry, confirmation) {
     const session = digest(sessionId)
     const saved = new Map(records(session).map((row) => [row.id, row]))
     const old = archive().prepare('SELECT summary, error FROM summaries WHERE session=? AND id=?')
@@ -206,6 +269,7 @@ export function createSummaries(ctx, root, setting) {
     })
     // Bootstrap a contiguous 0.2 prefix once. Do not manufacture historical
     // snapshots from a report which has already seen their future.
+    const all = jobs.slice()
     let prefix = 0
     for (const job of jobs) {
       if (!job.summary) break
@@ -216,6 +280,9 @@ export function createSummaries(ctx, root, setting) {
       const seed = jobs.splice(0, prefix - 1)
       jobs[0].seed = [...seed, jobs[0]].map(({ turn, summary }) => ({ turn, summary }))
     }
+    // A session with only 0.2 summaries already has paid historical work.
+    // Wait for explicit approval even for its first merged snapshot.
+    const initialize = !!prefix && jobs.every((job) => !saved.has(job.id) && !job.legacyError)
     const configured = setting()
     const first = turns[0]?.turn
     let blocked = false
@@ -227,6 +294,7 @@ export function createSummaries(ctx, root, setting) {
       const record = existing ?? (item.legacyError ? { error: item.legacyError } : undefined)
       const key = session + id
       if (
+        !initialize && confirmation === undefined &&
         !blocked &&
         configured !== 'off' &&
         !pending.has(key) &&
@@ -245,15 +313,44 @@ export function createSummaries(ctx, root, setting) {
       if (record?.error && !pending.has(key)) blocked = true
       return { id, turn, time, ...record, pending: pending.has(key) }
     })
-    return { rows, legacy, usage: usage(session), disabled: configured === 'off' }
+    const { tasks, lessonFrames, plan } = planUpdate(
+      archive(), session, all, rows, versions, configured, selection, initialize,
+    )
+    if (confirmation !== undefined) {
+      if (!plan.key || confirmation !== plan.key || updating.has(session))
+        throw Object.assign(new Error('Update preview expired'), { code: 'STALE_UPDATE' })
+      const work = tasks.map(({ item: { collect, ...item }, ...task }) => {
+        if (task.extract && !task.checkpoint?.result) item.signals = collect?.()
+        return { ...task, item }
+      })
+      const status = { total: plan.total, done: plan.total - plan.remaining }
+      updating.set(session, status)
+      tail = tail.then(() => upgrade(session, work, configured, first, status))
+        .catch(() => console.warn('[dsh-session-report] Failed to save briefing update'))
+        .finally(() => updating.delete(session))
+    }
+    return { rows, legacy, usage: usage(session), disabled: configured === 'off',
+      lessonFrames, plan, updating: updateStatus(session) }
+  }
+
+  function updateStatus(session) {
+    const status = updating.get(session)
+    if (!status) return null
+    const { total, done, turn } = status
+    return { total, done, turn }
   }
 
   return {
     schedule,
+    update(sessionId, turns, key) {
+      if (typeof key !== 'string') throw Object.assign(new Error('Missing confirmation'), { code: 'STALE_UPDATE' })
+      return schedule(sessionId, turns, undefined, key)
+    },
     progress(sessionId) {
       const session = digest(sessionId)
       return {
         records: records(session),
+        updating: updateStatus(session),
         usage: usage(session),
         pending: [...pending].filter((k) => k.startsWith(session)).map((k) => k.slice(session.length)),
       }
@@ -271,6 +368,9 @@ export function createSummaries(ctx, root, setting) {
     dispose() {
       if (!unload.signal.aborted) {
         unload.abort()
+        for (const { attempt } of updating.values()) {
+          if (attempt) db?.prepare("UPDATE briefing_updates SET saved=0 WHERE attempt=? AND error='REVIEW_UNKNOWN'").run(attempt)
+        }
         db?.close()
       }
     },
