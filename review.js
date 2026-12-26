@@ -147,7 +147,7 @@ export async function request(llm, provider, model, text, signal) {
       if (chunk.type === 'text-delta') deltas += chunk.text
       if (chunk.type === 'block-end' && chunk.block.type === 'text') blocks += chunk.block.text
       if (chunk.type === 'finish') finish = chunk.reason
-      if (deltas.length > 16_384 || blocks.length > 16_384) throw failure('REVIEW_FAILED')
+      if (deltas.length > 16_384 || blocks.length > 16_384) throw failure('REVIEW_TRUNCATED')
     }
   } catch (error) {
     throw failure(signal.aborted ? cancelledCode(signal) : providerError(error))
@@ -156,7 +156,7 @@ export async function request(llm, provider, model, text, signal) {
   if (finish?.kind !== 'stop') throw failure(providerError(finish?.failure))
   const summary = (blocks || deltas).trim()
   if (!summary) throw failure('INVALID_REVIEW')
-  return summary.slice(0, 2400)
+  return summary
 }
 
 async function directory(root, sessionId) {

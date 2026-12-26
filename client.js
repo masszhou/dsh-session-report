@@ -10,19 +10,33 @@ window.__ModuleLoader__.load({
       interfaceLanguage: ['Report language', '报告界面语言'],
       auto: ['Follow DSH', '跟随 DSH'],
       scope: [
-        'Runtime Cell only. Each completed turn sends dialogue excerpts to the selected model and may incur charges. Opening summaries fills missing turns. Saved results are reused.',
-        '仅建议在 Runtime Cell 中使用。每轮结束将对话摘录发送至所选模型，可能计费。打开摘要页会补齐历史缺项，已有结果直接复用。',
+        'Runtime Cell only. The selected model receives the prior briefing and current turn excerpts. Missing turns are filled in order. Existing 0.2 summaries seed one briefing. Charges may apply.',
+        '仅建议在 Runtime Cell 使用。模型读取上版简报和本轮摘录，按序补齐缺项。连续的旧摘要合并初始化一次，可能计费。',
       ],
-      summaryModel: ['Turn summary model', '逐轮摘要模型'],
+      summaryModel: ['Briefing model', '简报模型'],
+      previousTurn: ['Previous snapshot', '上一轮'],
+      nextTurn: ['Next snapshot', '下一轮'],
+      latest: ['Latest', '最新'],
+      earlier: ['Earlier phases', '较早阶段'],
+      later: ['Later phases', '较晚阶段'],
+      clearFocus: ['Clear focus', '取消聚焦'],
+      asOf: ['As of turn %n', '截至第 %n 轮'],
+      topics: ['Topics', '全部主题'],
+      onlyCurrent: ['Filter to current phase', '只看本阶段'],
+      currentStage: ['Current phase', '本阶段'],
+      allTopics: ['Show all', '显示全部'],
+      unchanged: ['No change', '无新进展'],
+      status_done: ['Done', '已完成'],
+      status_active: ['In progress', '推进中'],
+      status_waiting: ['Waiting', '等待'],
+      status_blocked: ['Blocked', '受阻'],
+      status_paused: ['Paused', '暂停'],
+      oldTurns: ['Archived turn summaries', '旧版逐轮摘要'],
       follow: ['Follow each turn’s model', '跟随每轮工作模型'],
       off: ['Off · read archive only', '关闭 · 仅读取归档'],
-      pending: ['Summarizing…', '正在生成摘要…'],
+      pending: ['Updating briefing…', '正在更新简报…'],
       retry: ['Retry this turn', '重试本轮'],
       legacy: ['Earlier retrospectives', '旧版回顾'],
-      archiveNote: [
-        'Completed turns · saved locally, newest first. Model settings are in Plugins → Session report.',
-        '仅列已结束轮次，按时间倒序在本机归档。模型在插件 → 会话报告中设置。',
-      ],
       saving: ['Saving…', '正在保存…'],
       saved: ['Saved', '已保存'],
       readOnly: ['Settings are read-only.', '设置为只读。'],
@@ -31,7 +45,7 @@ window.__ModuleLoader__.load({
       failures: ['Failure events', '失败事件'],
       web: ['Network & memory', '联网与记忆'],
       agents: ['Subagents', '子 Agent'],
-      reviews: ['Turn summaries', '逐轮摘要'],
+      reviews: ['briefing', '简报'],
       update: ['Refresh', '刷新'],
       loading: ['Reading session…', '正在读取会话…'],
       fresh: ['Snapshot', '快照'],
@@ -70,7 +84,7 @@ window.__ModuleLoader__.load({
         'Summary exceeded the output limit. Try another model.',
         '摘要达到了输出上限，请换用其他模型。',
       ],
-      INVALID_REVIEW: ['The model returned an empty summary.', '模型没有返回有效摘要。'],
+      INVALID_REVIEW: ['Invalid briefing. Retry this turn.', '简报格式无效，请重试本轮。'],
       STORAGE_FAILED: [
         'Could not read or save the local archive. Check storage permissions.',
         '无法读写本地归档，请检查存储权限。',
@@ -231,6 +245,29 @@ window.__ModuleLoader__.load({
     .slc .mix{height:10px;border-radius:4px;overflow:hidden;display:flex;background:var(--soft)}.slc .dot{display:inline-block;width:9px;height:9px;margin-right:6px;border-radius:3px}.slc .line{border-top:1px solid var(--line);padding:9px 0}.slc .bad{color:var(--red)}.slc .ok{color:var(--green)}
     .slc details>summary{cursor:pointer;font-weight:550}.slc .log{display:grid;grid-template-columns:155px 110px 1fr;gap:6px;align-items:baseline}.slc code,.slc pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:inherit}.slc pre{max-height:38vh;overflow:auto;background:var(--soft);border-radius:8px;padding:12px;margin:0}
     .slc .history{border-left:2px solid var(--line);padding-left:16px;margin-left:5px}.slc .history summary{position:relative}.slc .history summary:before{content:'';position:absolute;left:-22px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--blue)}.slc .reviewrow{display:grid;grid-template-columns:155px 1fr;gap:6px}
+    .slc main.briefWide{max-width:1580px}
+    .slc .briefLead{display:flex;align-items:baseline;gap:14px;padding-block:6px 12px}
+    .slc .briefLead small{white-space:nowrap;color:var(--blue);font-weight:600;background:color-mix(in srgb,var(--blue) 8%,var(--paper));border-radius:6px;padding:4px 8px}
+    .slc .briefLead strong{font-size:clamp(18px,2cqw,25px);line-height:1.55;text-wrap:balance}
+    .slc .briefNav{gap:4px}.slc .briefNav button,.slc .legend button{padding:5px 10px}
+    .slc .board{--label:152px;--column:132px;border-radius:12px;border:1px solid var(--line);overflow:hidden}
+    .slc .matrix{overflow:auto;max-height:68dvh;overscroll-behavior-x:contain;scrollbar-width:thin}
+    .slc .matrix table{table-layout:fixed;border-spacing:0;border-collapse:separate;width:100%;min-width:calc(var(--label) + var(--cols) * var(--column));text-align:center;font-size:13px}
+    .slc .matrix th,.slc .matrix td{position:relative;padding:0;border-bottom:1px solid var(--line);vertical-align:top;background:var(--paper)}
+    .slc .matrix th{position:sticky;left:0;z-index:2;border-right:1px solid var(--line);vertical-align:middle}
+    .slc .matrix thead th{left:auto;top:0;z-index:3;vertical-align:top;background:var(--soft);border-right:none}
+    .slc .matrix thead th:first-child{width:var(--label);left:0;z-index:4;border-right:1px solid var(--line);vertical-align:middle}
+    .slc .matrix button{display:grid;align-content:center;gap:4px;padding:12px 8px;width:100%;font-size:13px;font-weight:600;background:transparent;border:none;min-height:74px;border-radius:0;text-wrap:balance;overflow-wrap:anywhere}
+    .slc .matrix th:first-child button{text-align:left;padding-left:16px}
+    .slc .matrix button:hover,.slc .matrix .lit{background:color-mix(in srgb,var(--blue) 8%,var(--paper))}
+    .slc .matrix .recent{background:color-mix(in srgb,var(--teal) 6%,var(--paper))}
+    .slc .matrix .faint>*{opacity:.28}.slc .matrix button:focus-visible{outline-offset:-3px}
+    .slc .connector{position:absolute;height:2px;top:22px;background:color-mix(in srgb,var(--muted) 32%,var(--line))}
+    .slc .marker{position:absolute;left:50%;top:14px;transform:translateX(-50%);border-radius:100%;width:18px;height:18px;color:white;font:600 12px/18px sans-serif;text-align:center;box-shadow:0 0 0 3px var(--paper)}
+    .slc .result{display:block;margin:39px auto 13px;padding:0 8px;max-width:25em;line-height:1.5;overflow-wrap:anywhere;text-wrap:pretty}
+    .slc .legend{padding:10px 14px;font-size:12px;color:var(--muted)}
+    .slc .legend .marker{display:inline-block;position:static;transform:none;width:15px;height:15px;font-size:10px;line-height:15px;margin-right:5px;vertical-align:middle}
+    @container(max-width:680px){.slc .board{--label:105px;--column:124px}.slc .matrix th:first-child button{padding-left:9px}.slc .briefLead{display:grid;gap:8px;justify-items:start}.slc .matrix button,.slc .matrix table{font-size:12px}}
     @container(max-width:680px){.slc main{padding:12px 12px calc(var(--dsh-composer-height,152px) + 24px)}.slc .duo{grid-template-columns:1fr}.slc .box,.slc .headline{padding:12px}.slc .log{grid-template-columns:1fr 1fr}.slc .log>*:last-child{grid-column:1/-1}.slc .reviewrow{grid-template-columns:1fr}.slc .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.slc .headline b{font-size:18px}}
     `
     const fmt = (n) => (n == null ? '—' : n.toLocaleString())
@@ -890,6 +927,236 @@ window.__ModuleLoader__.load({
               ),
             )
       }
+      const markers = {
+        done: ['green', '✓'],
+        active: ['teal', '→'],
+        waiting: ['blue', '◷'],
+        blocked: ['red', '−'],
+        paused: ['purple', 'Ⅱ'],
+      }
+      function TopicChart({ report, snapshot, currentOnly, toggle }) {
+        const { phases, topics } = report
+        const current = topics.filter(([, cells]) => cells.at(-1))
+        const limited = currentOnly && current.length > 0
+        const [focus, select] = useState('')
+        const scroll = useRef(null)
+        const [arrows, setArrows] = useState({ left: false, right: false })
+        const move = (direction) => {
+          const viewport = scroll.current
+          viewport.scrollLeft += direction * viewport.querySelector('td').getBoundingClientRect().width
+        }
+        React.useLayoutEffect(() => {
+          const viewport = scroll.current
+          const measure = () => {
+            const left = viewport.scrollLeft > 1
+            const right = viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 1
+            setArrows((old) => (old.left === left && old.right === right ? old : { left, right }))
+          }
+          viewport.scrollLeft = viewport.scrollWidth
+          viewport.scrollTop = 0
+          select('')
+          measure()
+          const observer = new ResizeObserver(measure)
+          observer.observe(viewport)
+          viewport.addEventListener('scroll', measure)
+          return () => {
+            observer.disconnect()
+            viewport.removeEventListener('scroll', measure)
+          }
+        }, [snapshot, limited])
+        const pick = (key, label) =>
+          button(label, () => select(focus === key ? '' : key), { 'aria-pressed': focus === key })
+        const last = phases.length - 1
+        const marker = (state) =>
+          h(
+            'span',
+            { className: 'marker', 'aria-hidden': true, style: { background: color(markers[state][0]) } },
+            markers[state][1],
+          )
+        return div(
+          'board',
+          h(
+            'div',
+            {
+              ref: scroll,
+              className: 'matrix',
+              tabIndex: 0,
+              'aria-label': t('topics'),
+              onKeyDown: (e) => {
+                if (e.key === 'Escape') select('')
+              },
+            },
+            h(
+              'table',
+              { style: { '--cols': phases.length }, 'aria-label': t('topics') },
+              h(
+                'thead',
+                null,
+                h(
+                  'tr',
+                  null,
+                  h(
+                    'th',
+                    { scope: 'col' },
+                    button(
+                      h(
+                        React.Fragment,
+                        null,
+                        (limited ? t('currentStage') : t('topics')) +
+                          ' · ' +
+                          (limited ? current.length : topics.length),
+                        h(
+                          'small',
+                          null,
+                          limited ? t('allTopics') : t('onlyCurrent') + ' · ' + current.length,
+                          ' ⇄',
+                        ),
+                      ),
+                      toggle,
+                      { 'aria-pressed': limited, disabled: !current.length },
+                    ),
+                  ),
+                  ...phases.map(([a, b, title], j) =>
+                    h(
+                      'th',
+                      { key: j, scope: 'col', className: j === last ? 'recent' : '' },
+                      pick(
+                        'p' + j,
+                        h(React.Fragment, null, h('small', null, 'T' + a + (b === a ? '' : '–' + b)), title),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              h(
+                'tbody',
+                null,
+                ...(limited ? current : topics).map(([name, cells], i) => {
+                  const start = cells.findIndex(Boolean),
+                    end = cells.findLastIndex(Boolean)
+                  return h(
+                    'tr',
+                    { key: i },
+                    h('th', { scope: 'row' }, pick('r' + i, name)),
+                    ...cells.map((cell, j) => {
+                      const hit = focus === 'r' + i || focus === 'p' + j
+                      const state = cell?.[0]
+                      return h(
+                        'td',
+                        {
+                          key: j,
+                          className: (j === last ? 'recent ' : '') + (focus ? (hit ? 'lit' : 'faint') : ''),
+                          'aria-label': cell ? t('status_' + state) + ' · ' + cell[1] : t('unchanged'),
+                        },
+                        j >= start &&
+                          j <= end &&
+                          h('span', {
+                            className: 'connector',
+                            style: { left: j === start ? '50%' : 0, right: j === end ? '50%' : 0 },
+                          }),
+                        cell && marker(state),
+                        cell &&
+                          h(
+                            'span',
+                            {
+                              className: 'result',
+                              style:
+                                j === end ? { color: color(markers[state][0]), fontWeight: 600 } : undefined,
+                            },
+                            cell[1],
+                          ),
+                      )
+                    }),
+                  )
+                }),
+              ),
+            ),
+          ),
+          div(
+            'row legend',
+            div(
+              'flex',
+              ...Object.keys(markers).map((s) => h('span', { key: s }, marker(s), t('status_' + s))),
+            ),
+            div(
+              'flex',
+              focus && button(t('clearFocus'), () => select('')),
+              (arrows.left || arrows.right) &&
+                button('←', () => move(-1), { disabled: !arrows.left, 'aria-label': t('earlier') }),
+              (arrows.left || arrows.right) &&
+                button('→', () => move(1), { disabled: !arrows.right, 'aria-label': t('later') }),
+            ),
+          ),
+        )
+      }
+
+      function Briefing({ rows, disabled, retry }) {
+        const [chosen, choose] = useState(null)
+        const [currentOnly, limit] = useState(false)
+        const ready = rows.filter((x) => x.report)
+        const latest = ready.at(-1)
+        const frame = ready.find((x) => x.id === chosen) ?? latest
+        const index = ready.indexOf(frame)
+        const active = rows.find((x) => x.pending)
+        const failure = rows.find((x) => x.error && !x.pending)
+        const report = React.useMemo(() => frame && JSON.parse(frame.report), [frame?.report])
+        const position = (i) => choose(ready[i]?.id)
+        return div(
+          'stack',
+          div(
+            'row',
+            div(
+              'flex',
+              heading(t('reviews')),
+              frame && h('small', null, date(frame.time), ' · ', frame.provider, ' / ', frame.model),
+            ),
+            frame &&
+              div(
+                'flex briefNav',
+                button('‹', () => position(index - 1), {
+                  disabled: index <= 0,
+                  'aria-label': t('previousTurn'),
+                }),
+                h(
+                  'select',
+                  { value: frame.id, 'aria-label': t('turn'), onChange: (e) => choose(e.target.value) },
+                  ...ready.map((x) => h('option', { key: x.id, value: x.id }, turnLabel(x.turn))),
+                ),
+                button('›', () => position(index + 1), {
+                  disabled: frame === latest,
+                  'aria-label': t('nextTurn'),
+                }),
+                button(t('latest'), () => choose(null), { disabled: !chosen }),
+              ),
+          ),
+          active &&
+            h(
+              'small',
+              { role: 'status' },
+              t('pending'),
+              ' · ',
+              turnLabel(active.turn),
+              ' / ',
+              rows.at(-1).turn,
+            ),
+          failure &&
+            div(
+              'flex',
+              turnLabel(failure.turn),
+              warn(failure.error),
+              !disabled && button(t('retry'), () => retry(failure.id)),
+            ),
+          !disabled && !active && !failure && latest !== rows.at(-1) && warn('STORAGE_FAILED'),
+          frame &&
+            div(
+              'briefLead',
+              h('small', null, t('asOf').replace('%n', frame.turn)),
+              h('strong', null, report.conclusion),
+            ),
+          frame &&
+            h(TopicChart, { report, snapshot: frame.id, currentOnly, toggle: () => limit(!currentOnly) }),
+        )
+      }
       function Summaries({ sessionId, revision }) {
         const [state, set] = useState({})
         const [attempt, retry] = useState(0)
@@ -932,49 +1199,38 @@ window.__ModuleLoader__.load({
         }, [sessionId, revision, attempt])
         return div(
           'stack',
-          section(
-            'reviews',
-            note(t('archiveNote')),
-            state.disabled && note(t('off')),
-            state.error
-              ? warn(state.error)
-              : !state.rows
-                ? note(t('loading'))
-                : !state.rows.length
-                  ? note(t('noTurn'))
-                  : div(
-                      'history stack',
-                      ...state.rows
-                        .slice()
-                        .reverse()
-                        .map((x) =>
-                          h(
-                            'article',
-                            { key: x.id, className: 'line' },
-                            div(
-                              'row',
-                              h('strong', null, turnLabel(x.turn)),
-                              h('small', null, date(x.time), x.model && ' · ' + x.provider + ' / ' + x.model),
-                            ),
-                            x.pending
-                              ? note(t('pending'))
-                              : x.summary
-                                ? div('excerpt', x.summary)
-                                : x.error
-                                  ? div(
-                                      'flex',
-                                      warn(x.error),
-                                      !state.disabled &&
-                                        button(t('retry'), () => {
-                                          retryId.current = x.id
-                                          retry((n) => n + 1)
-                                        }),
-                                    )
-                                  : note(t(state.disabled ? 'off' : 'STORAGE_FAILED')),
-                          ),
-                        ),
-                    ),
-          ),
+          state.disabled && note(t('off')),
+          state.error
+            ? warn(state.error)
+            : !state.rows
+              ? note(t('loading'))
+              : !state.rows.length
+                ? note(t('noTurn'))
+                : h(Briefing, {
+                    rows: state.rows,
+                    disabled: state.disabled,
+                    retry: (id) => {
+                      retryId.current = id
+                      retry((n) => n + 1)
+                    },
+                  }),
+          state.legacy?.length > 0 &&
+            h(
+              'details',
+              { className: 'box' },
+              h('summary', null, t('oldTurns') + ' · ' + state.legacy.length),
+              ...state.legacy
+                .slice()
+                .reverse()
+                .map((x) =>
+                  h(
+                    'article',
+                    { key: x.turn, className: 'line' },
+                    h('small', null, turnLabel(x.turn), ' · ', date(x.time)),
+                    div('excerpt', x.summary),
+                  ),
+                ),
+            ),
           read(history, (items) =>
             items.length
               ? h(
@@ -1006,7 +1262,7 @@ window.__ModuleLoader__.load({
           h('style', null, css),
           h(
             'main',
-            null,
+            { className: page === 'reviews' ? 'briefWide' : undefined },
             div(
               'row',
               div(

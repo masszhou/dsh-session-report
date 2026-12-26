@@ -1,7 +1,7 @@
 {
   "name": "dsh-session-report",
-  "version": "0.2.0",
-  "description": "DSH Runtime Cell session diagnostics, input composition and archived turn summaries.",
+  "version": "0.3.0",
+  "description": "DSH Runtime Cell session diagnostics, input composition and incremental session briefings.",
   "private": true,
   "type": "module",
   "license": "MIT",

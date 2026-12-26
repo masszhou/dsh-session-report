@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { request, readHistory, models } from '../review.js'
 import { completedTurns, createSummaries } from '../summaries.js'
+import { DatabaseSync } from 'node:sqlite'
+import { parseBriefing } from '../briefing.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 
@@ -30,7 +32,19 @@ const from = async function* (value) {
   yield finish
 }
 
-async function setup(t, respond = () => from(JSON.stringify(sample))) {
+function report(end, first = 1) {
+  return {
+    conclusion: 'Report ' + end,
+    phases: [[first, end, 'Stage']],
+    topics: [['Topic', [['waiting', 'Check ' + end]]]],
+  }
+}
+function respondBrief({ messages }) {
+  const turn = JSON.parse(messages[0].content[0].text.split('当前轮记录\n').at(-1)).turn
+  return from(JSON.stringify(report(turn)))
+}
+
+async function setup(t, respond = respondBrief) {
   const base = await realpath(tmpdir())
   const dir = await mkdtemp(join(base, 'session-report-review-'))
   t.after(async () => {
@@ -97,7 +111,7 @@ test('catalog skips unavailable providers and non-text models', async (t) => {
 })
 
 test('live completion, concurrent opens and restart reuse one archive per session and completed turn', async (t) => {
-  const { service, calls, dir, ctx } = await setup(t, () => from('saved summary'))
+  const { service, calls, dir, ctx } = await setup(t)
   const events = log(3)
   const turns = completedTurns(events)
   await service.onEnd({ id: 's', inheritedEventCount: 0, readEvents: async () => events }, events.at(-1))
@@ -106,16 +120,25 @@ test('live completion, concurrent opens and restart reuse one archive per sessio
   await service.idle()
   assert.deepEqual(
     calls.map((x) => x.model),
-    ['model3', 'model1', 'model1'],
+    ['model1', 'model1', 'model3'],
   )
-  assert.match(calls[0].messages[0].content[0].text, /task3/)
-  assert.doesNotMatch(JSON.stringify(calls[0]), /task1|task2|PRIVATE/)
+  calls.forEach(({ messages }, i) => {
+    assert.equal(messages.length, 1)
+    const [, prev, body] = messages[0].content[0].text.split(/\n(?:上一版简报|当前轮记录)\n/)
+    assert.deepEqual(JSON.parse(prev), i ? report(i) : null)
+    assert.equal(JSON.parse(body).users, 'task' + (i + 1))
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE/)
+  })
   assert.equal(service.progress('s').pending.length, 0)
   assert.equal(service.progress('s').records.length, 3)
   assert.doesNotMatch((await readFile(join(dir, 'summaries.sqlite'))).toString(), /task3|PRIVATE/)
   const second = createSummaries(ctx, dir, () => 'follow')
   t.after(() => second.dispose())
-  assert.ok(second.schedule('s', turns).rows.every((x) => x.summary === 'saved summary' && !x.pending))
+  assert.ok(
+    second
+      .schedule('s', turns)
+      .rows.every((x) => JSON.parse(x.report).conclusion === 'Report ' + x.turn && !x.pending),
+  )
   second.schedule('other', turns.slice(0, 1))
   await second.idle()
   assert.equal(calls.length, 4)
@@ -162,7 +185,7 @@ test('unknown route does not use a different model and failures need explicit re
   service.schedule('s', turns, turns[0].id)
   await service.idle()
   assert.equal(calls.length, 1)
-  assert.ok(service.schedule('s', turns).rows[0].summary)
+  assert.ok(service.schedule('s', turns).rows[0].report)
 })
 
 test('provider failures persist without automatic redispatch or error body', async (t) => {
@@ -228,7 +251,7 @@ test('legacy history remains read-only and rejects symlinks', async (t) => {
 })
 
 test('prepared reviews use supported reasoning, honor configured caps and never retry', async (t) => {
-  const { llm, send, calls } = await setup(t)
+  const { llm, send, calls } = await setup(t, () => from('response'))
   const cases = [
     [undefined, undefined],
     [{ efforts: [{ id: 'off' }, { id: 'medium' }, { id: 'low' }] }, 'low'],
@@ -297,4 +320,160 @@ test('two host instances claim missing work only once and interrupted calls requ
   await Promise.all([service.idle(), other.idle()])
   assert.equal(other.schedule('s', turns).rows[0].error, 'REVIEW_UNKNOWN')
   assert.equal(calls.length, 1)
+})
+
+test('full structured output beyond the previous 2400 character cut survives streaming and persistence', async (t) => {
+  const full = report(1)
+  full.topics = Array.from({ length: 14 }, (_, i) => ['Topic ' + i, [['done', '结果'.repeat(85)]]])
+  const value = JSON.stringify(full)
+  assert.ok(value.length > 2400)
+  const { service, send } = await setup(t, () => from(value))
+  assert.equal(await send(), value)
+  service.schedule('s', completedTurns(log(1)))
+  await service.idle()
+  assert.deepEqual(JSON.parse(service.progress('s').records[0].report), full)
+})
+
+test('malformed structure, time travel, gaps, unknown status, wrong row width fail closed', () => {
+  const good = report(3)
+  for (const value of [
+    'broken',
+    JSON.stringify(sample),
+    JSON.stringify(report(4)),
+    JSON.stringify(report(2)),
+    JSON.stringify({
+      ...good,
+      phases: [
+        [1, 1, 'a'],
+        [3, 3, 'b'],
+      ],
+      topics: [['T', [null, null]]],
+    }),
+    JSON.stringify({ ...good, topics: [['T', [['bad', 'bad']]]] }),
+    JSON.stringify({ ...good, topics: [['T', [null, null]]] }),
+    JSON.stringify({ ...good, topics: [['T', [['done', {}]]]] }),
+    JSON.stringify({ ...good, conclusion: '   ' }),
+  ])
+    assert.throws(() => parseBriefing(value, 1, 3), { code: 'INVALID_REVIEW' })
+  assert.deepEqual(
+    parseBriefing('```json\n' + JSON.stringify({ ...good, private: 'skip' }) + '\n```', 1, 3),
+    good,
+  )
+})
+
+test('failed middle turn retains last good frame, halts descendants, retry resumes exactly once', async (t) => {
+  let fail = true
+  const { service, calls } = await setup(t, (o) =>
+    fail && calls.length === 2 ? from('not JSON PRIVATE') : respondBrief(o),
+  )
+  const turns = completedTurns(log(4))
+  service.schedule('s', turns)
+  await service.idle()
+  const { rows } = service.schedule('s', turns)
+  assert.deepEqual(JSON.parse(rows[0].report), report(1))
+  assert.equal(rows[1].error, 'INVALID_REVIEW')
+  assert.equal(rows[2].report, undefined)
+  assert.doesNotMatch(JSON.stringify(rows), /PRIVATE/)
+  await service.idle()
+  assert.equal(calls.length, 2)
+  fail = false
+  service.schedule('s', turns, rows[1].id)
+  service.schedule('s', turns, rows[1].id)
+  await service.idle()
+  assert.equal(calls.length, 5)
+  assert.deepEqual(JSON.parse(service.schedule('s', turns).rows.at(-1).report), report(4))
+  assert.equal(calls[1].messages[0].content[0].text, calls[2].messages[0].content[0].text)
+})
+
+test('legacy summaries seed a single snapshot, never replay old excerpts, preserve original data', async (t) => {
+  const { service, calls, dir, configure } = await setup(t, (o) => {
+    const prompt = o.messages[0].content[0].text
+    return prompt.includes('初始化仅使用') ? from(JSON.stringify(report(2))) : respondBrief(o)
+  })
+  const turns = completedTurns(log(3))
+  configure('off')
+  service.progress('s')
+  const db = new DatabaseSync(join(dir, 'summaries.sqlite'))
+  for (const item of turns.slice(0, 2))
+    db.prepare('INSERT INTO summaries VALUES(?,?,?,?,?,?,?)').run(
+      createHash('sha256').update('s').digest('hex'),
+      item.id,
+      'fake',
+      'old',
+      'archived-' + item.turn,
+      null,
+      10,
+    )
+  db.close()
+  assert.equal(service.schedule('s', turns).legacy.length, 2)
+  await service.idle()
+  assert.equal(calls.length, 0)
+  configure('follow')
+  service.schedule('s', turns)
+  await service.idle()
+  assert.equal(calls.length, 2)
+  const seed = JSON.stringify(calls[0].messages)
+  assert.match(seed, /archived-1.*archived-2/)
+  assert.doesNotMatch(seed, /task[123]/)
+  assert.match(calls[1].messages[0].content[0].text, /Report 2.*\n当前轮记录\n.*task3/)
+  assert.doesNotMatch(JSON.stringify(calls[1].messages), /archived-/)
+  const after = service.schedule('s', turns)
+  assert.deepEqual(
+    after.rows.map((x) => x.turn),
+    [2, 3],
+  )
+  assert.equal(after.legacy[0].summary, 'archived-1')
+  await service.idle()
+  assert.equal(calls.length, 2)
+})
+
+test('fork-local first turn can start later and aborted input survives', async (t) => {
+  const events = log(3)
+  const start = events.findIndex((e) => e.data.turn === 3)
+  events.at(-1).data.reason.kind = 'aborted'
+  const { service, calls } = await setup(t, () => from(JSON.stringify(report(3, 3))))
+  await service.onEnd({ id: 's', inheritedEventCount: start, snapshotEvents: () => events }, events.at(-1))
+  await service.idle()
+  assert.match(JSON.stringify(calls[0].messages), /aborted/)
+  assert.doesNotMatch(JSON.stringify(calls[0].messages), /task1|task2/)
+  assert.deepEqual(JSON.parse(service.progress('s').records[0].report), report(3, 3))
+})
+
+test('edits invalidate exactly the changed turn and its descendants', async (t) => {
+  const { service, calls } = await setup(t)
+  const events = log(3)
+  const before = service.schedule('s', completedTurns(events)).rows
+  await service.idle()
+  events.find((e) => e.data.content?.[0].text === 'task2').data.content[0].text = 'revised'
+  const after = service.schedule('s', completedTurns(events)).rows
+  assert.equal(after[0].id, before[0].id)
+  assert.notEqual(after[1].id, before[1].id)
+  assert.notEqual(after[2].id, before[2].id)
+  await service.idle()
+  assert.equal(calls.length, 5)
+})
+
+test('upgrade leaves old interrupted requests paused until explicit retry', async (t) => {
+  const { service, calls, dir } = await setup(t)
+  const turns = completedTurns(log(2))
+  service.progress('s')
+  const db = new DatabaseSync(join(dir, 'summaries.sqlite'))
+  db.prepare('INSERT INTO summaries VALUES(?,?,?,?,?,?,?)').run(
+    createHash('sha256').update('s').digest('hex'),
+    turns[0].id,
+    'fake',
+    'old',
+    null,
+    'REVIEW_UNKNOWN',
+    10,
+  )
+  db.close()
+  const { rows } = service.schedule('s', turns)
+  await service.idle()
+  assert.equal(calls.length, 0)
+  assert.equal(rows[0].error, 'REVIEW_UNKNOWN')
+  service.schedule('s', turns, rows[0].id)
+  await service.idle()
+  assert.equal(calls.length, 2)
+  assert.ok(service.schedule('s', turns).rows.every((x) => x.report))
 })
