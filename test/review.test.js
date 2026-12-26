@@ -477,3 +477,115 @@ test('upgrade leaves old interrupted requests paused until explicit retry', asyn
   assert.equal(calls.length, 2)
   assert.ok(service.schedule('s', turns).rows.every((x) => x.report))
 })
+
+test('briefing meter uses final DSH usage once, persists across opens and isolates sessions', async (t) => {
+  let n = 0
+  const { service, calls, ctx, dir } = await setup(t, async function* () {
+    n++
+    yield { type: 'text-delta', text: JSON.stringify(report(n)) }
+    if (n === 1) {
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } }
+      yield { type: 'usage', usage: { inputTokens: 5, cacheReadTokens: 90, cacheWriteTokens: 5,
+        outputTokens: 20, reasoningTokens: 15 } }
+    }
+    if (n === 2) yield { type: 'usage', usage: { totalTokens: 400 } }
+    yield finish
+  })
+  const turns = completedTurns(log(3))
+  service.schedule('s', turns)
+  await service.idle()
+  const usage = { calls: 3, reported: 2, tokens: 520, unmetered: 0 }
+  assert.deepEqual({ ...service.progress('s').usage }, usage)
+  assert.equal(service.progress('other').usage.tokens, null)
+  service.dispose()
+  const next = createSummaries(ctx, dir, () => 'follow')
+  t.after(() => next.dispose())
+  assert.deepEqual({ ...next.schedule('s', turns).usage }, usage)
+  await next.idle()
+  assert.equal(calls.length, 3)
+})
+
+test('billed invalid output and manual retry both count, refreshing never double counts', async (t) => {
+  let n = 0
+  const { service } = await setup(t, async function* () {
+    yield { type: 'text-delta', text: ++n === 1 ? 'bad' : JSON.stringify(report(1)) }
+    yield { type: 'usage', usage: { inputTokens: 32, outputTokens: 8 } }
+    yield finish
+  })
+  const turns = completedTurns(log(1))
+  service.schedule('s', turns)
+  await service.idle()
+  const failed = service.schedule('s', turns)
+  assert.equal(failed.rows[0].error, 'INVALID_REVIEW')
+  assert.equal(failed.usage.tokens, 40)
+  service.schedule('s', turns, failed.rows[0].id)
+  await service.idle()
+  const retry = service.schedule('s', turns)
+  assert.equal(retry.usage.tokens, 80)
+  assert.equal(retry.usage.calls, 2)
+  assert.ok(retry.rows[0].report)
+})
+
+test('unmetered snapshots remain readable and are not regenerated for lessons or usage', async (t) => {
+  const { service, calls, dir } = await setup(t)
+  const turns = completedTurns(log(1))
+  service.progress('s')
+  const db = new DatabaseSync(join(dir, 'summaries.sqlite'))
+  db.prepare('INSERT INTO briefings VALUES(?,?,?,?,?,?,?)').run(
+    createHash('sha256').update('s').digest('hex'), turns[0].id, 'p', 'm', JSON.stringify(report(1)), null, 3)
+  db.close()
+  const old = service.schedule('s', turns)
+  await service.idle()
+  assert.equal(old.usage.unmetered, 1)
+  assert.equal(old.usage.tokens, null)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(JSON.parse(old.rows[0].report), report(1))
+})
+
+test('at most two independent lessons survive, preserving a valid briefing on noisy output', () => {
+  const parse = (lessons) => parseBriefing(JSON.stringify({ ...report(1), lessons }), 1, 1, { prunes: 21 })
+  const one = '本次裁剪使输入下降。'
+  assert.deepEqual(parse([]), report(1))
+  assert.deepEqual(parse('bad'), report(1))
+  assert.deepEqual(parse([
+    ['混合结论。第二条。', null], ['多项；结论', null], ['one. two.', null], ['问题？', null],
+    ['缺少关联', 'invalid'], ['伪造', 'prunes', 1000], ['长'.repeat(151), null],
+    [one, 'prunes'], [one.slice(0, -1), null], ['Keep the verified fallback.', null], ['Extra.', null],
+  ]).lessons, [
+    { text: one, metric: 'prunes', value: 21 },
+    { text: 'Keep the verified fallback.', metric: null, value: null },
+  ])
+})
+
+test('lessons share one call per turn with bounded real metrics and no raw tool data', async (t) => {
+  const events = log(2)
+  const sample = (inputTokens) => ({ type: 'assistant/message',
+    data: { usage: { inputTokens, outputTokens: 4, cacheReadTokens: 10 } } })
+  events.splice(events.findIndex(e => e.type === 'turn/end'), 0,
+    sample(110), sample(130), sample(50),
+    { type: 'tool/call', data: { name: 'read', callId: 'err' } },
+    { type: 'tool/result', data: { error: { message: 'PRIVATE' }, message: { toolCallId: 'err' } } },
+    ...Array.from({ length: 48 }, () => ({ type: 'compaction/end',
+      data: { error: 'litellm.UnsupportedParamsError: reasoning.effort=none is not supported PRIVATE' } })),
+  )
+  const turns = completedTurns(events)
+  const { service, calls } = await setup(t, ({ messages }) => {
+    const prompt = messages[0].content[0].text
+    const { turn, metrics, diagnostics } = JSON.parse(prompt.split('当前轮记录\n').at(-1))
+    if (turn === 1) {
+      assert.deepEqual(diagnostics, ['LiteLLM compaction rejected reasoning.effort=none'])
+      assert.deepEqual(metrics, { inputRise: 20, inputDrop: 80, toolFailures: 1, compressionFailures: 48 })
+    } else assert.deepEqual(metrics, {})
+    const lessons = turn === 1 ? [['该路由拒绝 reasoning.effort=none 的压缩请求。', 'compressionFailures']] : []
+    return from(JSON.stringify({ ...report(turn), lessons }))
+  })
+  service.schedule('s', turns)
+  await service.idle()
+  const { rows } = service.schedule('s', turns)
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE/)
+  const previous = JSON.parse(calls[1].messages[0].content[0].text.split(/\n(?:上一版简报|当前轮记录)\n/)[1])
+  assert.deepEqual(previous.lessons, [['该路由拒绝 reasoning.effort=none 的压缩请求。', 'compressionFailures']])
+  assert.equal(JSON.parse(rows[0].report).lessons[0].value, 48)
+  assert.equal(JSON.parse(rows[1].report).lessons, undefined)
+})

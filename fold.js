@@ -77,7 +77,7 @@ function turnMonitor() {
 
 // DSH's three input buckets are disjoint. Never add totalTokens or
 // reasoningTokens on top of them and outputTokens.
-function usageCounts(usage) {
+export function usageCounts(usage) {
   const uncached = count(usage?.inputTokens)
   const read = count(usage?.cacheReadTokens)
   const write = count(usage?.cacheWriteTokens)

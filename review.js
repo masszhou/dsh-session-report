@@ -121,7 +121,7 @@ function cancelledCode(signal) {
   return signal.reason?.name === 'TimeoutError' ? 'REVIEW_TIMEOUT' : 'REVIEW_FAILED'
 }
 
-export async function request(llm, provider, model, text, signal) {
+export async function request(llm, provider, model, text, signal, meter) {
   let deltas = '',
     blocks = '',
     finish
@@ -130,6 +130,7 @@ export async function request(llm, provider, model, text, signal) {
     const prepared = await llm.prepareCall?.({ provider, model }, signal, reviewControls)
     signal.throwIfAborted()
     const config = prepared?.config ?? { provider, model, maxTokens: 4096 }
+    const record = meter?.()
     for await (const chunk of (prepared ?? llm).stream({
       ...config,
       messages,
@@ -144,6 +145,7 @@ export async function request(llm, provider, model, text, signal) {
         chunk.block?.type === 'tool-call'
       )
         throw failure('REVIEW_FAILED')
+      if (chunk.type === 'usage') record?.(chunk.usage)
       if (chunk.type === 'text-delta') deltas += chunk.text
       if (chunk.type === 'block-end' && chunk.block.type === 'text') blocks += chunk.block.text
       if (chunk.type === 'finish') finish = chunk.reason

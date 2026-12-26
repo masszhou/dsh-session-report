@@ -14,6 +14,19 @@ window.__ModuleLoader__.load({
         '仅建议在 Runtime Cell 使用。模型读取上版简报和本轮摘录，按序补齐缺项。连续的旧摘要合并初始化一次，可能计费。',
       ],
       summaryModel: ['Briefing model', '简报模型'],
+      briefTotal: ['Briefing tokens', '简报总用量'],
+      briefPartial: ['Reported briefing tokens', '简报已知用量'],
+      briefMissing: ['Usage unavailable', '用量未记录'],
+      briefScope: [
+        'Session-wide briefing calls, including retries. Input includes cache. Output includes reasoning. Excludes main chat usage.',
+        '本会话简报的累计输入与输出，含缓存、推理和重试，不含主对话。切换快照不改变总数。',
+      ],
+      briefCoverage: ['Calls with usage', '有用量的请求'],
+      unmetered: ['Older snapshots without usage', '未记录用量的旧快照'],
+      lessons: ['Lessons learned', '经验教训'],
+      earlierLessons: ['Earlier lessons', '更早的经验教训'],
+      inputRise: ['Largest input rise', '最大输入增量'],
+      inputDrop: ['Largest input drop', '最大输入降幅'],
       previousTurn: ['Previous snapshot', '上一轮'],
       nextTurn: ['Next snapshot', '下一轮'],
       latest: ['Latest', '最新'],
@@ -350,6 +363,11 @@ window.__ModuleLoader__.load({
     .slc details>summary{cursor:pointer;font-weight:550}.slc .log{display:grid;grid-template-columns:155px 110px 1fr;gap:6px;align-items:baseline}.slc code,.slc pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:inherit}.slc pre{max-height:38vh;overflow:auto;background:var(--soft);border-radius:8px;padding:12px;margin:0}
     .slc .history{border-left:2px solid var(--line);padding-left:16px;margin-left:5px}.slc .history summary{position:relative}.slc .history summary:before{content:'';position:absolute;left:-22px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--blue)}.slc .reviewrow{display:grid;grid-template-columns:155px 1fr;gap:6px}
     .slc main.briefWide{max-width:1580px}
+    .slc .briefUsage{font-weight:550;cursor:help;border-bottom:1px dotted var(--muted)}
+    .slc .lesson{display:grid;grid-template-columns:52px 1fr auto;align-items:baseline;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+    .slc .lesson button{padding:2px 6px;color:var(--blue)}.slc .lesson small{white-space:nowrap;background:var(--soft);border-radius:5px;padding:3px 7px}
+    .slc .lessons h3{margin-bottom:8px}.slc .lessons summary{padding:6px 0;color:var(--muted)}
+    @container(max-width:680px){.slc .lesson{grid-template-columns:46px 1fr;gap:4px 8px}.slc .lesson small{grid-column:2;justify-self:start}}
     .slc .briefLead{display:flex;align-items:baseline;gap:14px;padding-block:6px 12px}
     .slc .briefLead small{white-space:nowrap;color:var(--blue);font-weight:600;background:color-mix(in srgb,var(--blue) 8%,var(--paper));border-radius:6px;padding:4px 8px}
     .slc .briefLead strong{font-size:clamp(18px,2cqw,25px);line-height:1.55;text-wrap:balance}
@@ -1457,7 +1475,51 @@ window.__ModuleLoader__.load({
         )
       }
 
-      function Briefing({ rows, disabled, retry }) {
+      function BriefUsage({ usage }) {
+        if (!usage || (!usage.calls && !usage.unmetered)) return null
+        const { tokens, calls, reported, unmetered } = usage
+        const partial = reported < calls || unmetered > 0
+        const title = [
+          t('briefScope'),
+          t('briefCoverage') + ' ' + reported + ' / ' + calls,
+          unmetered && t('unmetered') + ' ' + unmetered,
+        ].filter(Boolean).join(' · ')
+        return h('small', { className: 'briefUsage', title, tabIndex: 0, 'aria-label': title },
+          tokens == null ? t('briefMissing') : t(partial ? 'briefPartial' : 'briefTotal') + ' ' + fmt(tokens) + ' Token')
+      }
+
+      function Lessons({ frames, choose }) {
+        const labels = {
+          compressionFailures: 'compactFailed', compactions: 'compactions', prunes: 'prune',
+          inputRise: 'inputRise', inputDrop: 'inputDrop', toolFailures: 'tool', commandExits: 'shell',
+        }
+        const entries = []
+        const seen = new Set()
+        for (const frame of frames) {
+          for (const lesson of JSON.parse(frame.report).lessons ?? []) {
+            const key = lesson.text.replace(/[。.！!]$/u, '').trim().toLowerCase()
+            if (seen.has(key)) continue
+            seen.add(key)
+            entries.unshift({ ...lesson, frame })
+          }
+        }
+        if (!entries.length) return null
+        function entry({ frame, text, metric, value }) {
+          const delta = metric === 'inputRise' || metric === 'inputDrop'
+          return h('div', { className: 'lesson', key: frame.id + text },
+            button('T' + frame.turn, () => choose(frame.id), { title: turnLabel(frame.turn) }),
+            h('span', null, text),
+            metric && h('small', null, t(labels[metric]), delta ? ' ' : ' ×', fmt(value), delta ? ' Token' : ''))
+        }
+        return div('lessons box',
+          heading(t('lessons') + ' · ' + entries.length),
+          ...entries.slice(0, 3).map(entry),
+          entries.length > 3 && h('details', null,
+            h('summary', null, t('earlierLessons') + ' · ' + (entries.length - 3)),
+            ...entries.slice(3).map(entry)))
+      }
+
+      function Briefing({ rows, disabled, retry, usage }) {
         const [chosen, choose] = useState(null)
         const [currentOnly, limit] = useState(false)
         const ready = rows.filter((x) => x.report)
@@ -1475,6 +1537,7 @@ window.__ModuleLoader__.load({
             div(
               'flex',
               heading(t('reviews')),
+              h(BriefUsage, { usage }),
               frame && h('small', null, date(frame.time), ' · ', frame.provider, ' / ', frame.model),
             ),
             frame &&
@@ -1522,6 +1585,7 @@ window.__ModuleLoader__.load({
             ),
           frame &&
             h(TopicChart, { report, snapshot: frame.id, currentOnly, toggle: () => limit(!currentOnly) }),
+          frame && h(Lessons, { frames: ready.slice(0, index + 1), choose }),
         )
       }
       function Summaries({ sessionId, revision }) {
@@ -1542,12 +1606,12 @@ window.__ModuleLoader__.load({
               set(data)
               async function poll() {
                 try {
-                  const { records, pending } = await request(sessionId, 'progress', {}, signal)
+                  const { records, pending, usage } = await request(sessionId, 'progress', {}, signal)
                   if (signal.aborted) return
                   const index = new Map(records.map((x) => [x.id, x]))
                   const active = new Set(pending)
                   const rows = data.rows.map((x) => ({ ...x, ...index.get(x.id), pending: active.has(x.id) }))
-                  set({ ...data, rows })
+                  set({ ...data, rows, usage })
                   if (rows.some((x) => x.pending)) timer = setTimeout(poll, 2000)
                 } catch (e) {
                   if (!signal.aborted) set({ error: e.message })
@@ -1575,6 +1639,7 @@ window.__ModuleLoader__.load({
                 ? note(t('noTurn'))
                 : h(Briefing, {
                     rows: state.rows,
+                    usage: state.usage,
                     disabled: state.disabled,
                     retry: (id) => {
                       retryId.current = id

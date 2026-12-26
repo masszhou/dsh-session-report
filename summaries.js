@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { briefingPrompt, parseBriefing } from './briefing.js'
+import { briefingPrompt, parseBriefing, turnSignals } from './briefing.js'
+import { usageCounts } from './fold.js'
 import { request } from './review.js'
 
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -18,7 +19,7 @@ const visible = (message) =>
 // Each fingerprint covers only this turn. Keep it compatible with 0.2 archives.
 export function completedTurns(events, inherited = 0, onlyEnd) {
   const turns = []
-  let current, route
+  let current, route, startIndex
   if (onlyEnd !== undefined) {
     // Don't extract dialogue from the entire history on each live completion.
     const start = events.findLastIndex((e) => e.type === 'turn/start')
@@ -41,7 +42,10 @@ export function completedTurns(events, inherited = 0, onlyEnd) {
     if (surfaceOp?.op === 'replace') continue
     if (type === 'request/header') route = data.header?.config
     if (type === 'request/context') route = data
-    if (type === 'turn/start') current = { turn: data.turn, start: seq, users: '', replies: '', tools: [] }
+    if (type === 'turn/start') {
+      startIndex = i
+      current = { turn: data.turn, start: seq, users: '', replies: '', tools: [] }
+    }
     if (!current) continue
     if (type === 'user/message' && data.source?.kind === 'user')
       current.users = clip((current.users + '\n' + visible(data)).trim(), 3000)
@@ -51,7 +55,9 @@ export function completedTurns(events, inherited = 0, onlyEnd) {
     if (type !== 'turn/end' || data.turn !== current.turn) continue
     if (onlyEnd === undefined || seq === onlyEnd) {
       const evidence = JSON.stringify({ ...current, outcome: data.reason?.kind })
+      const begin = startIndex
       turns.push({
+        collect: () => turnSignals(events.slice(begin, i + 1)),
         id: digest(JSON.stringify([seq, time, evidence])),
         turn: data.turn,
         time,
@@ -93,10 +99,37 @@ export function createSummaries(ctx, root, setting) {
         PRIMARY KEY(session, id));
         CREATE TABLE IF NOT EXISTS briefings(
         session TEXT, id TEXT, provider TEXT, model TEXT, report TEXT, error TEXT, saved INTEGER,
-        PRIMARY KEY(session, id))`)
+        PRIMARY KEY(session, id));
+        CREATE TABLE IF NOT EXISTS briefing_calls(
+        session TEXT NOT NULL, id TEXT NOT NULL, tokens INTEGER);
+        CREATE INDEX IF NOT EXISTS calls_by_session ON briefing_calls(session, id)`)
       db = next
     }
     return db
+  }
+
+  // Keep attempts independent of snapshots: a retry or edit must not erase usage.
+  function meter(session, id) {
+    const { lastInsertRowid } = archive()
+      .prepare('INSERT INTO briefing_calls(session,id) VALUES (?,?)')
+      .run(session, id)
+    return (usage) => {
+      if (unload.signal.aborted) return
+      const sample = usageCounts(usage)
+      const total = usage?.totalTokens
+      const tokens = Number.isSafeInteger(total) && total >= 0
+        ? total
+        : sample ? sample.input + sample.output : null
+      // DSH usage chunks are snapshots, not deltas.
+      archive().prepare('UPDATE briefing_calls SET tokens=? WHERE rowid=?').run(tokens, lastInsertRowid)
+    }
+  }
+
+  function usage(session) {
+    return archive().prepare(`SELECT SUM(tokens) AS tokens, COUNT(*) AS calls, COUNT(tokens) AS reported,
+      (SELECT COUNT(*) FROM briefings b WHERE b.session=? AND b.report IS NOT NULL AND NOT EXISTS
+        (SELECT 1 FROM briefing_calls c WHERE c.session=b.session AND c.id=b.id)) AS unmetered
+      FROM briefing_calls WHERE session=?`).get(session, session)
   }
 
   function records(session) {
@@ -136,8 +169,13 @@ export function createSummaries(ctx, root, setting) {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
         )
         const prompt = briefingPrompt(first, prior, item)
-        const raw = await Promise.race([request(llm, provider, model, prompt, signal), cancel])
-        report = JSON.stringify(parseBriefing(raw, first, item.turn))
+        const raw = await Promise.race([
+          request(llm, provider, model, prompt, signal, () => meter(session, item.id)),
+          cancel,
+        ])
+        const parsed = parseBriefing(raw, first, item.turn, item.signals?.metrics)
+        if (item.seed) delete parsed.lessons
+        report = JSON.stringify(parsed)
       }
     } catch (e) {
       error = signal.aborted
@@ -179,6 +217,7 @@ export function createSummaries(ctx, root, setting) {
       jobs[0].seed = [...seed, jobs[0]].map(({ turn, summary }) => ({ turn, summary }))
     }
     const configured = setting()
+    const first = turns[0]?.turn
     let blocked = false
     const rows = jobs.map((item, i) => {
       const { id, turn, time } = item
@@ -193,17 +232,20 @@ export function createSummaries(ctx, root, setting) {
         !pending.has(key) &&
         (!record || (record.error && retry === id))
       ) {
+        // Avoid retaining the event log while requests wait in the serial queue.
+        const { collect, ...work } = item
+        if (!item.seed) work.signals = collect?.()
         pending.add(key)
         const parent = jobs[i - 1]?.id
         tail = tail
-          .then(() => generate(session, item, configured, existing, turns[0].turn, parent))
+          .then(() => generate(session, work, configured, existing, first, parent))
           .catch(() => console.warn('[dsh-session-report] Failed to save briefing'))
           .finally(() => pending.delete(key))
       }
       if (record?.error && !pending.has(key)) blocked = true
       return { id, turn, time, ...record, pending: pending.has(key) }
     })
-    return { rows, legacy, disabled: configured === 'off' }
+    return { rows, legacy, usage: usage(session), disabled: configured === 'off' }
   }
 
   return {
@@ -212,6 +254,7 @@ export function createSummaries(ctx, root, setting) {
       const session = digest(sessionId)
       return {
         records: records(session),
+        usage: usage(session),
         pending: [...pending].filter((k) => k.startsWith(session)).map((k) => k.slice(session.length)),
       }
     },
