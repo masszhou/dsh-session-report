@@ -116,6 +116,7 @@ window.__ModuleLoader__.load({
       prompt: ['System prompt', '系统提示词'],
       schemas: ['Tool schemas', '工具定义'],
       human: ['User messages', '用户消息'],
+      assistant: ['Assistant messages', '助手消息'],
       injected: ['Injected context', '注入上下文'],
       skills: ['Skill injections', '技能注入'],
       calls: ['Tool calls & results', '工具调用与返回'],
@@ -126,6 +127,10 @@ window.__ModuleLoader__.load({
         '请求头中的工具名、描述与参数结构。',
       ],
       humanDef: ['Messages submitted by the user.', '用户直接发出的消息。'],
+      assistantDef: [
+        'Earlier assistant text included in this request, including prior steps in this turn. Tool calls are counted separately.',
+        '本次请求中保留的历史助手回复正文，包括本轮前面步骤的回复。工具调用单独统计。',
+      ],
       injectedDef: [
         'Developer messages, runtime context, compaction summaries and other automatic inputs.',
         '开发者消息、运行环境、压缩摘要等自动注入内容。',
@@ -170,8 +175,8 @@ window.__ModuleLoader__.load({
       coverage: ['Messages with usage', '有用量记录的模型消息'],
       compactionCost: ['Compaction tokens', '压缩 Token'],
       limits: [
-        'Each bar uses the last recorded request of that step or turn. Shares cover these six inputs only. Prior assistant prose and reasoning are excluded. Estimates use roughly four UTF-16 units per token plus framing.',
-        '每根柱取该步或该轮最后一次有记录的模型请求。占比仅以六类输入为分母，不含历史助手正文和推理。约每 4 个 UTF-16 单元估算 1 Token，另计封装开销。',
+        'Each bar uses the last recorded request of that step or turn. Shares cover seven inputs and exclude reasoning and the response to that request. Estimates use roughly four UTF-16 units per token plus framing.',
+        '每根柱取该步或该轮最后一次有记录的模型请求。占比以七类输入之和为分母，不含推理和该次请求生成的回复。约每 4 个 UTF-16 单元估算 1 Token，另计封装开销。',
       ],
       deliveryNote: [
         'Only recorded evidence counts. File paths are deduplicated. Goal status is not user acceptance.',
@@ -225,7 +230,7 @@ window.__ModuleLoader__.load({
     const css = `
     .slc{--line:var(--dsw-alias-border-l2);--ink:var(--dsw-alias-label-primary);--muted:var(--dsw-alias-label-secondary);--blue:var(--dsw-alias-link, var(--dsw-alias-state-business-primary));--green:var(--dsw-alias-state-success-primary);--red:var(--dsw-alias-state-error-primary);--paper:var(--dsw-alias-bg-layer-1);--soft:var(--dsw-alias-bg-layer-2);color:var(--ink);height:100%;min-height:0;box-sizing:border-box;overflow:auto;container-type:inline-size;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;scroll-padding-bottom:calc(var(--dsh-composer-height,152px) + 18px)}
     .slc{--purple:#9666d8;--teal:#079b9a}
-    .slc .helpRow{position:relative}.slc .help{border-radius:50%;width:20px;height:20px;padding:0;cursor:help;color:var(--blue)}
+    .slc .helpRow{position:relative}.slc .helpRow>p{margin-inline-start:auto}.slc .help{border-radius:50%;width:20px;height:20px;padding:0;cursor:help;color:var(--blue)}
     .slc .tip{position:fixed;inset:auto;margin:0;width:min(460px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:var(--ink);box-shadow:0 6px 26px #0003;font-size:12px;line-height:1.55;font-weight:400}
     .slc .tip:popover-open{display:grid;gap:7px}
     .slc .excerpt{border-left:2px solid var(--line);padding-left:9px;margin-top:5px;white-space:pre-wrap}.slc .excerpt code{display:block}
@@ -441,9 +446,10 @@ window.__ModuleLoader__.load({
         h('p', { className: 'bad', role: 'alert' }, t(Object.hasOwn(labels, msg) ? msg : 'UNAVAILABLE'))
       const dot = (key, background) =>
         h('span', { key }, h('i', { className: 'dot', style: { background } }), t(key))
-      // Match the reference context palette and order without changing DSH's categories.
+      // Keep user and assistant text adjacent, retaining the original six colors.
       const inputColors = {
         human: '#257DE0',
+        assistant: '#8860DC',
         calls: '#F47230',
         schemas: '#00B894',
         prompt: '#F2A600',
@@ -591,13 +597,9 @@ window.__ModuleLoader__.load({
             ),
           ),
           div(
-            'row helpRow',
-            div(
-              'flex',
-              ...groups.map(([k, c]) => dot(k, c)),
-              dot('failures', color('red')),
-              mode === 'generator' && h(Help),
-            ),
+            'flex helpRow',
+            ...groups.map(([k, c]) => dot(k, c)),
+            div('flex', dot('failures', color('red')), mode === 'generator' && h(Help)),
             note(t('byTurn')),
           ),
           h(

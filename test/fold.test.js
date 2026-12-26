@@ -73,7 +73,7 @@ test('closed and open turns exclude idle time; provider accounting and estimates
   assert.deepEqual(events, before)
   assert.deepEqual(facts.turns, [
     {
-      contextMix: { prompt: 0, schemas: 0, human: 9, injected: 0, skills: 0, calls: 16 },
+      contextMix: { prompt: 0, schemas: 0, human: 9, assistant: 9, injected: 0, skills: 0, calls: 16 },
       n: 1,
       start: 0,
       end: 100,
@@ -87,7 +87,7 @@ test('closed and open turns exclude idle time; provider accounting and estimates
       compactions: 0,
     },
     {
-      contextMix: { prompt: 0, schemas: 0, human: 9, injected: 0, skills: 0, calls: 16 },
+      contextMix: { prompt: 0, schemas: 0, human: 9, assistant: 18, injected: 0, skills: 0, calls: 16 },
       n: 2,
       start: 90000,
       end: 90100,
@@ -149,7 +149,7 @@ test('inherited prefixes supply input context only; restore boundaries keep olde
   const child = fold(events, 2000)
   assert.deepEqual(
     [child.input, child.tools, child.start, child.end, child.system, child.context],
-    [100, 0, 300, 310, 5, 14],
+    [100, 0, 300, 310, 5, 23],
   )
   emit('session/end-seed', 1000, {})
   start(1200, 4)
@@ -257,7 +257,7 @@ test('step samples use distinct identities across turns and do not duplicate ses
   assert.equal(f.activeMs, 16)
 })
 
-test('six disjoint input categories include skill results once and exclude assistant prose', () => {
+test('seven input categories split assistant text and calls, count skill results once and exclude reasoning', () => {
   const { events, start, emit, response } = log()
   start(1)
   emit('step/start', 2, { turn: 1, step: 1 })
@@ -269,7 +269,7 @@ test('six disjoint input categories include skill results once and exclude assis
   emit('developer/message', 8, { message: { content: [text('dev')] } })
   emit('user/message', 9, { ...user('env'), source: { kind: 'runtime-context' } })
   response(10, [
-    text('ignored'),
+    text('working'),
     { type: 'reasoning', text: 'not counted' },
     { type: 'tool-call', name: 'skill', arguments: '{}', id: 's' },
   ])
@@ -282,11 +282,44 @@ test('six disjoint input categories include skill results once and exclude assis
     prompt: 5,
     schemas: 5,
     human: 9,
+    assistant: 0,
     injected: 18,
     skills: 18,
     calls: 0,
   })
-  assert.deepEqual(f.contextMix, { prompt: 5, schemas: 5, human: 9, injected: 18, skills: 27, calls: 16 })
+  assert.deepEqual(f.contextMix, {
+    prompt: 5,
+    schemas: 5,
+    human: 9,
+    assistant: 10,
+    injected: 18,
+    skills: 27,
+    calls: 16,
+  })
+  assert.deepEqual(f.contextMix, f.timeline[1].contextMix)
   assert.deepEqual(f.contextMix, f.turns[0].contextMix)
-  assert.equal(f.context, 80)
+  assert.equal(f.context, 90)
+})
+
+test('mixed replies leave both categories on replacement and only visible text counts as assistant input', () => {
+  const { events, start, emit, response } = log()
+  start(1)
+  emit('user/message', 2, user('ask'))
+  const call = { type: 'tool-call', name: 'read', arguments: '{}', id: 'tc' }
+  const seq = response(3, [text('one'), text('two'), call], usage)
+  emit('assistant/attempt', 4, {})
+  const before = fold(events, 4)
+  assert.equal(before.contextMix.assistant, 14)
+  assert.equal(before.contextMix.calls, 6)
+  assert.equal(before.context, 29)
+
+  emit('developer/message', 5, { message: { content: [text('sum')] } }, replace(seq))
+  response(6, [text('  '), { type: 'reasoning', text: 'thinking' }, { ...call, id: 'tc2' }], usage)
+  response(7, [text('latest reply')], usage)
+  const after = fold(events, 7)
+  assert.equal(after.contextMix.assistant, 0)
+  assert.equal(after.contextMix.calls, 6)
+  assert.equal(after.contextMix.injected, 9)
+  assert.equal(after.context, 24)
+  assert.equal(after.output, 45)
 })

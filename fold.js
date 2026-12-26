@@ -79,42 +79,47 @@ const messages = new Set([
   'tool/result',
 ])
 
-// Keep a rolling estimate before each model response. Only count the six
-// requested input components. Prior assistant prose and reasoning are excluded.
+// Snapshot the active inputs before each response. Keep all contributions of
+// a mixed message together so a replacement removes them in one operation.
 function inputSurface() {
   const surface = []
   const skillCalls = new Set()
-  const sums = { prompt: 0, schemas: 0, human: 0, injected: 0, skills: 0, calls: 0 }
+  const sums = { prompt: 0, schemas: 0, human: 0, assistant: 0, injected: 0, skills: 0, calls: 0 }
   let valid = true
+  function adjust(node, sign) {
+    for (const [key, size] of Object.entries(node.parts)) sums[key] += sign * size
+  }
   function measure(event) {
     const message = event.type === 'user/message' ? event.data : event.data.message
     const blocks = list(message?.content)
     const source = message?.source?.kind
-    let key = 'injected'
-    let size = 0
     if (event.type === 'system/message') {
-      key = 'prompt'
       const body = blocks
         .map((block) => text(block?.text).trim())
         .filter(Boolean)
         .join('\n\n')
-      size = body ? units(body) + 4 : 0
-    } else if (event.type === 'assistant/message') {
-      key = 'calls'
-      for (const block of blocks) {
-        if (block?.type !== 'tool-call') continue
-        if (block.name === 'skill' && block.id) skillCalls.add(block.id)
-        size += blockSize(block)
-      }
-    } else {
-      if (event.type === 'tool/result') {
-        const id = message?.source?.callId ?? message?.toolCallId
-        key = skillCalls.has(id) && !message?.isError ? 'skills' : 'calls'
-      } else if (source === 'skill-invocation' || source === 'skill-catalog') key = 'skills'
-      else if (event.type === 'user/message' && source === 'user') key = 'human'
-      if (blocks.length) size = blocks.reduce((sum, block) => sum + blockSize(block), 4)
+      return { prompt: body ? units(body) + 4 : 0 }
     }
-    return { seq: event.seq, key, size }
+    if (event.type === 'assistant/message') {
+      let assistant = 0
+      let calls = 0
+      for (const block of blocks) {
+        if (block?.type === 'text' && text(block.text).trim()) assistant += blockSize(block)
+        if (block?.type === 'tool-call') {
+          if (block.name === 'skill' && block.id) skillCalls.add(block.id)
+          calls += blockSize(block)
+        }
+      }
+      // Apply the same message framing as user text, once per non-empty reply.
+      return { assistant: assistant ? assistant + 4 : 0, calls }
+    }
+    let key = 'injected'
+    if (event.type === 'tool/result') {
+      const id = message?.source?.callId ?? message?.toolCallId
+      key = skillCalls.has(id) && !message?.isError ? 'skills' : 'calls'
+    } else if (source === 'skill-invocation' || source === 'skill-catalog') key = 'skills'
+    else if (event.type === 'user/message' && source === 'user') key = 'human'
+    return { [key]: blocks.length ? blocks.reduce((sum, block) => sum + blockSize(block), 4) : 0 }
   }
   return {
     snapshot() {
@@ -129,7 +134,7 @@ function inputSurface() {
       if (event.type === 'tool/call' && event.data.name === 'skill' && event.data.callId)
         skillCalls.add(event.data.callId)
       if (!messages.has(event.type)) return
-      const node = measure(event)
+      const node = { seq: event.seq, parts: measure(event) }
       const op = event.surfaceOp
       if (op?.op === 'replace') {
         const start = surface.findIndex((x) => x.seq === op.startSeq)
@@ -138,9 +143,9 @@ function inputSurface() {
           valid = false
           return
         }
-        for (const prev of surface.splice(start, end - start + 1, node)) sums[prev.key] -= prev.size
+        for (const prev of surface.splice(start, end - start + 1, node)) adjust(prev, -1)
       } else surface.push(node)
-      sums[node.key] += node.size
+      adjust(node, 1)
     },
   }
 }
